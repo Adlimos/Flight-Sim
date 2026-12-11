@@ -20,6 +20,8 @@
   },
   "homepage": "https://github.com/Adlimos/flight-sim#readme",
   "dependencies": {
+    "@fontsource/barlow": "^5.3.1",
+    "@fontsource/barlow-condensed": "^5.3.1",
     "cesium": "^1.148.1"
   },
   "devDependencies": {

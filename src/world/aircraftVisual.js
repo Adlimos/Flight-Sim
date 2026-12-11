@@ -1,11 +1,16 @@
 // Renders an aircraft (player or AI) from a procedural GLB and drives its moving parts.
 import * as Cesium from 'cesium';
 import { buildAircraftModel } from '../models/aircraftModel.js';
+import { loadCustomModel, customTransform, customModelInfo } from '../models/customModels.js';
 import { qrot } from '../sim/math.js';
 
 const modelCache = new Map();
 export function getModelData(spec, opts = {}) {
-  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '');
+  const ci = !opts.noCustom && customModelInfo(spec.id);
+  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (ci ? ':custom:' + ci.name + ci.rot : '');
+  if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(r => r ? {
+    glb: r.bytes, custom: Cesium.Matrix4.fromArray(customTransform(r.info, spec)), nodeNames: [], movers: {}, gearNodes: [], propNodes: [],
+  } : getModelData(spec, { ...opts, noCustom: true })));
   if (!modelCache.has(key)) {
     const s = opts.livery ? { ...spec, model: { ...spec.model, livery: opts.livery } } : spec;
     modelCache.set(key, buildAircraftModel(s));
@@ -48,7 +53,7 @@ export class AircraftVisual {
     const data = await getModelData(this.spec, this.opts);
     this.data = data;
     this.model = await Cesium.Model.fromGltfAsync({
-      gltf: data.glb, upAxis: Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
+      gltf: data.glb, upAxis: data.custom ? Cesium.Axis.Y : Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
       minimumPixelSize: this.opts.minimumPixelSize ?? 0, maximumScale: 20000,
       shadows: this.opts.shadows ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.DISABLED,
       allowPicking: false, releaseGltfJson: false,
@@ -62,7 +67,8 @@ export class AircraftVisual {
   update(st, dt) {
     if (!this.model) return;
     this.t += dt;
-    modelMatrix(st.lat, st.lon, st.alt, st.q, this.model.modelMatrix);
+    const mm = modelMatrix(st.lat, st.lon, st.alt, st.q, scratchM);
+    this.model.modelMatrix = this.data?.custom ? Cesium.Matrix4.multiply(mm, this.data.custom, new Cesium.Matrix4()) : Cesium.Matrix4.clone(mm, this.model.modelMatrix);
     if (!this.ready) return;
     const n = this.nodes, mv = this.data.movers;
     const setHinge = (name, ang) => { const m = mv[name]; if (m && n[name]) n[name].matrix = hingeMatrix(m.axis, ang, new Cesium.Matrix4()); };
@@ -73,17 +79,38 @@ export class AircraftVisual {
     setHinge('flapL', -flap); setHinge('flapR', flap);
     setHinge('elevator', -(st.surf?.up || 0) * 0.4);
     setHinge('rudder', (st.surf?.uy || 0) * 0.4);
-    // gear retraction
+    // landing gear: doors open, legs swing, doors close; struts compress and the nose wheel steers
+    const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     for (const g of this.data.gearNodes) {
-      const node = n['gear_' + g.leg.name];
-      if (!node) continue;
-      const pos = this.spec.gear.retract && !g.leg.aux ? st.gearPos ?? 1 : 1;
-      node.show = pos > 0.03;
-      if (pos < 0.999 && pos > 0.03) {
-        const p = g.pivot;
-        const axis = g.leg.steer ? { p, q: [p[0], p[1] + 1, p[2]] } : { p, q: [p[0] + (g.leg.y > 0 ? 1 : -1), p[1], p[2]] };
-        node.matrix = hingeMatrix(axis, (1 - pos) * Math.PI / 2 * (g.leg.steer ? -1 : 1), new Cesium.Matrix4());
-      } else node.matrix = Cesium.Matrix4.IDENTITY;
+      const L = g.leg, up = n['gear_' + L.name], low = n['gearlow_' + L.name];
+      if (!up) continue;
+      const retract = this.spec.gear.retract && !L.aux;
+      const p = retract ? 1 - (st.gearPos ?? 1) : 0;
+      const swing = ss(0.18, 0.85, p);
+      up.show = p < 0.985;
+      if (swing > 0) {
+        const pv = g.pivot;
+        const axis = L.steer || L.aux ? { p: pv, q: [pv[0], pv[1] + 1, pv[2]] } : { p: pv, q: [pv[0] + (L.y > 0 ? 1 : -1), pv[1], pv[2]] };
+        up.matrix = hingeMatrix(axis, swing * Math.PI / 2 * (L.steer ? -1 : 1), new Cesium.Matrix4());
+      } else up.matrix = Cesium.Matrix4.IDENTITY;
+      if (low) {
+        // slide along the strut: static compression is 45 % of the stroke
+        const c = (st.gearCompress?.[g.i] ?? 0.45) - 0.45;
+        const a = g.pivot, b = g.bottom;
+        const d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dl = Math.hypot(...d) || 1;
+        const off = c * g.stroke / dl;
+        const T = Cesium.Matrix4.fromTranslation(new Cesium.Cartesian3(d[0] * off, -d[1] * off, -d[2] * off), new Cesium.Matrix4());
+        if (L.steer && st.steer) {
+          const ang = st.steer * (L.steerMax || 60) * Math.PI / 180 * (L.x < 0 ? -1 : 1);
+          Cesium.Matrix4.multiply(T, hingeMatrix({ p: a, q: b }, ang, new Cesium.Matrix4()), T);
+        }
+        low.matrix = T;
+      }
+      const door = p <= 0 ? 0 : ss(0, 0.16, p) * (1 - ss(0.88, 1, p));
+      for (const dr of g.doors || []) {
+        const dn = n[dr.name]; if (!dn) continue;
+        dn.matrix = door > 0 ? hingeMatrix(dr.axis, dr.open * door, new Cesium.Matrix4()) : Cesium.Matrix4.IDENTITY;
+      }
     }
     // propellers
     for (const p of this.data.propNodes) {

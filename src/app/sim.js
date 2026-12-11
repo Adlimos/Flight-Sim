@@ -1,0 +1,251 @@
+// Simulation session: one player aircraft with its flight model, flight controls, autopilot,
+// flight plan and (for the A320 in advanced mode) aircraft systems.
+import { FlightModel } from '../sim/fdm.js';
+import { FCS } from '../sim/fcs.js';
+import { Autopilot } from '../sim/autopilot.js';
+import { DEG, FT, KT, NM, clamp, approach, qrot, destination, distance, bearing, wrapPi, crossTrack } from '../sim/math.js';
+
+export class Sim {
+  constructor(spec, { mode = 'simple', weather, coldDark = false } = {}) {
+    this.spec = spec; this.mode = mode; this.weather = weather;
+    this.advanced = mode === 'advanced' && spec.advanced;
+    this.fm = new FlightModel(spec);
+    this.fcs = new FCS(this.fm);
+    this.ap = new Autopilot(this.fm);
+    this.fcs.assist = mode === 'simple' && spec.law === 'direct';
+    this.throttle = 0; this.rate = 1; this.paused = false;
+    this.lights = { beacon: true, strobe: true, nav: true, landing: false, taxi: false, logo: true };
+    this.geoid = 0; this.time = 0;
+    this.listeners = [];
+    this.coldDark = this.advanced && coldDark;
+    this.sys = null;
+    this.inp = { pitch: 0, roll: 0, yaw: 0 };
+    this.trimAuto = mode === 'simple';
+    this.lastTouchdown = null;
+  }
+  on(fn) { this.listeners.push(fn); }
+  emit(type, data) { for (const l of this.listeners) l(type, data); }
+
+  // ---------------------------------------------------------------- placement
+  // where: { lat, lon, heading, groundH (MSL m), air?: { altFt, ktas } }
+  place(where) {
+    const fm = this.fm, s = this.spec;
+    const nf = s.flaps.length - 1;
+    if (where.air) {
+      const v = where.air.kias * KT;
+      fm.place({ lat: where.lat, lon: where.lon, alt: where.air.altFt * FT, heading: where.heading, speed: v * (1 + where.air.altFt / 1000 * 0.017), groundH: where.groundH });
+      fm.gearLever = where.air.gear ? 1 : 0; fm.gearPos = fm.gearLever;
+      fm.flapsLever = where.air.flaps ?? 0; fm.flapPos = fm.flapsLever;
+      fm.engines.forEach(e => e.setRunning(true));
+      // trim for level flight: start with throttle that roughly balances drag
+      this.throttle = 0.55; fm.engines.forEach(e => { e.throttle = this.throttle; });
+      // aim the aircraft so lift balances weight
+      const atmRho = 1.225 * Math.exp(-where.air.altFt * FT / 9000);
+      const V = fm.vel ? Math.hypot(...fm.vel) : v;
+      const CLreq = fm.mass * 9.81 / (0.5 * atmRho * V * V * s.S);
+      const ae = s.aero, flap = s.flaps[fm.flapsLever].dCL;
+      const alpha = clamp((CLreq - ae.CL0 - flap) / ae.CLa, -0.05, 0.2);
+      fm.place({ lat: where.lat, lon: where.lon, alt: where.air.altFt * FT, heading: where.heading, pitch: alpha, speed: V, groundH: where.groundH });
+      // velocity along the horizon, not the nose
+      fm.vel = [Math.cos(where.heading) * V, Math.sin(where.heading) * V, (where.air.vsFpm || 0) * FT / 60 * -1];
+      fm.trim = clamp(-(ae.Cm0 + ae.Cma * alpha + s.flaps[fm.flapsLever].dCm) / ae.Cmtrim, -1, 1);
+      fm.wasAirborne = true; fm.airTime = 5;
+      this.ap.hdg = Math.round((where.heading / DEG + 360) % 360);
+      this.ap.alt = Math.round(where.air.altFt / 100) * 100;
+      this.ap.spd = Math.round(where.air.kias);
+      this.fcs.lawBlend = 1;
+    } else {
+      fm.place({ lat: where.lat, lon: where.lon, heading: where.heading, groundH: where.groundH });
+      fm.flapsLever = 0; fm.flapPos = 0;
+      if (this.coldDark) fm.engines.forEach(e => e.setRunning(false));
+      else fm.engines.forEach(e => e.setRunning(true));
+      fm.parkingBrake = !!where.parked;
+      this.throttle = 0;
+      this.ap.alt = Math.round((where.groundH / FT + 5000) / 1000) * 1000;
+      this.ap.hdg = Math.round((where.heading / DEG + 360) % 360);
+      this.ap.spd = s.speeds.v2 + 20;
+      this.lights.landing = !where.parked && !!where.runway;
+      this.lights.beacon = !this.coldDark;
+      this.lights.strobe = !!where.runway;
+      this.lights.taxi = !where.parked && !where.runway;
+    }
+    this.fcs.Ip = 0; this.fcs.Ir = 0;
+    this.lastTouchdown = null;
+    this.emit('placed');
+  }
+
+  // ---------------------------------------------------------------- commands
+  command(act) {
+    const fm = this.fm, ap = this.ap, s = this.spec;
+    const nf = s.flaps.length - 1;
+    switch (act) {
+      case 'flapsDown': if (this.sysBlocks('flaps')) return; fm.flapsLever = Math.min(nf, fm.flapsLever + 1); this.emit('msg', `Flaps ${s.flaps[fm.flapsLever].l}`); this.emit('sound', 'click'); break;
+      case 'flapsUp': if (this.sysBlocks('flaps')) return; fm.flapsLever = Math.max(0, fm.flapsLever - 1); this.emit('msg', `Flaps ${s.flaps[fm.flapsLever].l}`); this.emit('sound', 'click'); break;
+      case 'gear': if (!s.gear.retract) return this.emit('msg', 'Fixed landing gear');
+        if (this.sysBlocks('gear')) return;
+        if (fm.onGround && fm.gearLever) return this.emit('msg', 'Gear lever locked on the ground');
+        fm.gearLever = fm.gearLever ? 0 : 1; this.emit('msg', fm.gearLever ? 'Gear down' : 'Gear up'); this.emit('sound', 'gear'); break;
+      case 'spoilers': fm.spoilerLever = fm.spoilerLever > 0 ? 0 : (fm.onGround ? 1 : 0.6); fm.spoilerArmed = false; this.emit('msg', fm.spoilerLever ? 'Speed brakes extended' : 'Speed brakes retracted'); break;
+      case 'armSpoilers': fm.spoilerArmed = !fm.spoilerArmed; fm.spoilerLever = 0; this.emit('msg', fm.spoilerArmed ? 'Ground spoilers armed' : 'Ground spoilers disarmed'); break;
+      case 'parking': fm.parkingBrake = !fm.parkingBrake; this.emit('msg', fm.parkingBrake ? 'Parking brake set' : 'Parking brake released'); break;
+      case 'autobrake': fm.autobrake = (fm.autobrake + 1) % 4; this.emit('msg', 'Autobrake ' + ['off', 'LO', 'MED', 'MAX'][fm.autobrake]); break;
+      case 'lights': {
+        if (this.sys) { const on = this.sys.toggleLanding(); this.emit('msg', on ? 'Landing lights on' : 'Landing lights off'); break; }
+        const L = this.lights;
+        const on = !L.landing;
+        L.landing = on; L.strobe = on || !fm.onGround; L.taxi = !on && fm.onGround; L.nav = true; L.beacon = true;
+        this.emit('msg', on ? 'Landing lights on' : 'Landing lights off'); break;
+      }
+      case 'thrIdle': this.throttle = 0; break;
+      case 'thrFull': this.throttle = 1; break;
+      case 'ap':
+        if (!ap.hasAP) return this.emit('msg', `The ${s.short} has no autopilot`);
+        if (this.sysBlocks('ap')) return;
+        ap.engage(); if (ap.engaged) { this.emit('msg', 'Autopilot engaged'); } else { this.emit('msg', 'Autopilot disconnected'); this.emit('sound', 'apoff'); }
+        break;
+      case 'athr':
+        if (!ap.hasAP) return;
+        ap.engageATHR(); this.emit('msg', ap.athr ? 'Autothrottle engaged' : 'Autothrottle off'); if (!ap.athr) this.throttle = fm.engines[0].throttle; break;
+      case 'appr': ap.armApproach(); if (ap.ils) this.emit('msg', `Approach armed: ${ap.ils.ident}`); break;
+      case 'lnav': if (!ap.fp) return this.emit('msg', 'No flight plan. Press M to plan one.'); ap.setLat('LNAV'); this.emit('msg', 'LNAV: following the flight plan'); break;
+      case 'vnav': if (!ap.fp) return this.emit('msg', 'No flight plan'); ap.setVert('VNAV'); ap.spdManaged = true; this.emit('msg', 'VNAV: managed climb and descent'); break;
+      case 'hdgSync': ap.hdg = Math.round((fm.heading / DEG + 360) % 360); ap.lat = 'HDG'; break;
+      case 'autostart': this.autoStart(); break;
+      case 'rate': this.rate = this.rate >= 4 ? 1 : this.rate * 2; this.emit('msg', `Simulation rate ×${this.rate}`); break;
+      case 'trimDownTap': fm.trim = clamp(fm.trim - 0.03, -1, 1); break;
+      case 'trimUpTap': fm.trim = clamp(fm.trim + 0.03, -1, 1); break;
+    }
+  }
+  sysBlocks(what) {
+    if (!this.sys) return false;
+    const r = this.sys.blocks?.(what);
+    if (r) this.emit('msg', r);
+    return !!r;
+  }
+  autoStart() {
+    if (this.sys) { this.sys.quickStart(); this.emit('msg', 'Quick start: aircraft systems and engines brought online'); return; }
+    this.fm.engines.forEach(e => { if (!e.running) { e.master = true; e.starter = true; e.ignition = true; } });
+    this.emit('msg', 'Starting engines');
+  }
+
+  // ---------------------------------------------------------------- step
+  // controls: from Input.poll. ground(lat, lon) -> { h (MSL), gN, gE, mu, grass }
+  step(dt, controls, groundFn) {
+    if (this.paused) return;
+    const fm = this.fm, ap = this.ap, s = this.spec;
+    dt = Math.min(dt, 0.1) * this.rate;
+    this.time += dt;
+    // pilot inputs
+    const inp = this.inp;
+    inp.pitch = controls.pitch; inp.roll = controls.roll; inp.yaw = controls.yaw;
+    // big control input overrides the autopilot
+    if (ap.engaged && (Math.abs(controls.pitch) > 0.5 || Math.abs(controls.roll) > 0.5)) { ap.engage(false); this.emit('msg', 'Autopilot disconnected by control input'); this.emit('sound', 'apoff'); }
+    // throttle lever
+    if (controls.thrRate) { this.throttle = clamp(this.throttle + controls.thrRate * dt / this.rate * 0.45, 0, 1); if (ap.athr && Math.abs(controls.thrRate) > 0.2 && !this.advanced) { ap.athr = false; this.emit('msg', 'Autothrottle off'); } }
+    // trim
+    if (controls.trimRate) fm.trim = clamp(fm.trim + controls.trimRate * 0.12 * dt / this.rate, -1, 1);
+    // reverse thrust on the ground
+    const rev = controls.reverse && fm.onGround;
+    if (rev && !this.revHeld) { this.revHeld = true; this.throttle = 0.75; }
+    if (!rev && this.revHeld) { this.revHeld = false; this.throttle = 0; }
+    // brakes and steering
+    const brake = Math.max(controls.brake, this.extBrake || 0);
+    if (!(fm.autobrake && fm.onGround && fm.groundTime > 1 && brake < 0.1)) { fm.brakeL = brake; fm.brakeR = brake; }
+    if (brake > 0.3 && fm.autobrake && fm.onGround) fm.autobrake = 0;
+    const gsKt = fm.gs / KT;
+    fm.tiller = fm.onGround ? clamp(controls.yaw * (gsKt < 20 ? 1 : Math.max(0.1, 1 - (gsKt - 20) / 60)), -1, 1) : 0;
+    if (ap.out.tiller !== undefined && ap.engaged) fm.tiller = ap.out.tiller;
+
+    // environment
+    const g = groundFn(fm.lat, fm.lon);
+    const altFt = fm.alt / FT, aglFt = Math.max(0, fm.agl / FT);
+    const env = {
+      wind: this.weather.wind(dt, altFt, aglFt, fm.tas),
+      ground: g, isaDev: this.weather.isaDev, qnh: this.weather.qnhPa, bleedOk: this.sys ? this.sys.bleedOk : true, fuelFactor: 1,
+    };
+    this.env = env;
+    if (this.sys) this.sys.update(dt, env);
+    // sub-stepping at 240 Hz
+    const n = Math.max(1, Math.ceil(dt / (1 / 240)));
+    const h = dt / n;
+    for (let i = 0; i < n; i++) {
+      ap.update(h, env);
+      this.fcs.update(h, inp, ap);
+      if (this.sys) this.sys.applyControls(h);
+      const lever = ap.athr && ap.out.throttle !== undefined ? ap.out.throttle : this.throttle;
+      for (const e of fm.engines) { e.throttle = lever; e.reverse = this.revHeld && fm.onGround; }
+      if (ap.retard && ap.athr) this.throttle = 0;
+      if (this.tug) this.tugStep(h);
+      fm.step(h, env);
+      if (fm.crashed) break;
+    }
+    this.afterStep();
+  }
+
+  // pushback tug: pushes the aircraft straight back, then swings the tail round
+  pushback(dist = 40, dir = 1) { this.tug = { dist, left: dist, dir, waiting: false }; this.emit('msg', 'Tug connected'); }
+  tugStep(h) {
+    const fm = this.fm, T = this.tug;
+    if (!fm.onGround) { this.tug = null; return; }
+    if (fm.parkingBrake || fm.brakeL > 0.3) { if (!T.waiting) { T.waiting = true; this.emit('msg', 'Tug waiting: release the parking brake (P)'); } return; }
+    const v = 1.3, hd = fm.heading;
+    fm.vel[0] = -Math.cos(hd) * v; fm.vel[1] = -Math.sin(hd) * v;
+    fm.w[2] = T.left < T.dist * 0.7 ? T.dir * 0.06 : 0;
+    T.left -= v * h;
+    if (T.left <= 0) {
+      fm.vel[0] = fm.vel[1] = 0; fm.w[2] = 0; this.tug = null;
+      this.emit('msg', 'Pushback complete. Start the engines, then call ground for taxi.');
+    }
+  }
+
+  afterStep() {
+    const fm = this.fm, ap = this.ap;
+    for (const m of ap.messages.splice(0)) this.emit('msg', m);
+    if (ap.disconnectWarn) { ap.disconnectWarn = false; this.emit('sound', 'apoff'); }
+    for (const ev of fm.events.splice(0)) {
+      if (ev.type === 'touchdown') { this.lastTouchdown = this.rateLanding(ev); this.emit('touchdown', this.lastTouchdown); }
+      else if (ev.type === 'crash') this.emit('crash', ev);
+      else if (ev.type === 'tailstrike') this.emit('msg', 'Tail strike!');
+      else if (ev.type === 'gear-overspeed') this.emit('msg', 'Gear overspeed');
+    }
+  }
+
+  indicatedAlt() {
+    const a = this.fm.alt / FT;
+    return this.baroStd ? a + (1013.25 - this.weather.cfg.qnh) * 27.3 : a;
+  }
+  distTo(wp) { return distance(this.fm.lat, this.fm.lon, wp.lat, wp.lon); }
+  groundAltFt() { return (this.fm.groundH || 0) / FT; }
+  // flight mode annunciator columns: [[top, bottom], ...]
+  fma() {
+    const ap = this.ap, G = '#4fdc6b', C = '#36c5e0', W = '#f2f5f7', M = '#e05ae0', A = '#f2a33a';
+    if (!ap.hasAP) return [[], [], [{ t: 'NO AUTOPILOT', c: '#8a97a3' }], [], []];
+    const thr = ap.athr ? [{ t: { SPEED: ap.spdManaged ? 'SPEED' : 'SPEED', CLB: 'THR CLB', IDLE: 'THR IDLE' }[ap.thrMode] || ap.thrMode, c: G, box: true }] : [this.fm.engines[0].throttle > 0.95 && this.fm.onGround ? { t: 'MAN TOGA', c: W } : null];
+    const vert = ap.engaged || ap.fd ? { ALT: 'ALT', VS: `V/S ${ap.vs > 0 ? '+' : ''}${ap.vs}`, FLCH: ap.alt > this.fm.alt / FT ? 'OP CLB' : 'OP DES', VNAV: ap.phase === 'DES' || ap.phase === 'APP' ? 'DES' : 'CLB', GS: 'G/S', FLARE: 'FLARE', ROLLOUT: 'ROLL OUT' }[ap.vert] : '';
+    const lat = { HDG: 'HDG', LNAV: 'NAV', LOC: 'LOC', ROLLOUT: 'ROLL OUT' }[ap.lat];
+    const armedV = ap.armed.gs ? { t: 'G/S', c: C } : ap.vert === 'FLCH' || ap.vert === 'VS' ? { t: 'ALT', c: C } : null;
+    const armedL = ap.armed.loc ? { t: 'LOC', c: C } : null;
+    const cat = ap.ils && (ap.vert === 'GS' || ap.armed.gs) ? [{ t: this.spec.autoland ? 'CAT 3' : 'CAT 1', c: W }, { t: this.spec.autoland ? 'DUAL' : 'DH 200', c: this.spec.autoland ? W : C }] : [];
+    const st = [ap.engaged ? { t: 'AP1', c: W } : null, { t: (ap.fd ? '1 FD 2' : '') + (ap.athr ? '  A/THR' : ''), c: W }];
+    return [thr, [vert ? { t: vert, c: G } : null, armedV], [lat ? { t: lat, c: G } : null, armedL], cat, st];
+  }
+
+  rateLanding(ev) {
+    const fpm = ev.fpm;
+    let grade, tone;
+    if (fpm < 60) { grade = 'Butter'; tone = 'great'; }
+    else if (fpm < 180) { grade = 'Smooth'; tone = 'good'; }
+    else if (fpm < 300) { grade = 'Firm'; tone = 'ok'; }
+    else if (fpm < 600) { grade = 'Hard'; tone = 'bad'; }
+    else { grade = 'Very hard'; tone = 'bad'; }
+    const r = { ...ev, grade, tone };
+    // centreline / touchdown zone relative to the runway we landed on
+    const rw = this.runwayAt?.(ev.lat, ev.lon);
+    if (rw) {
+      const ct = crossTrack(rw.tlat, rw.tlon, rw.endLat, rw.endLon, ev.lat, ev.lon);
+      r.runway = rw.ident; r.offCl = ct.xte; r.fromThr = ct.along;
+      r.inTdz = ct.along > 150 && ct.along < 900;
+    }
+    return r;
+  }
+}

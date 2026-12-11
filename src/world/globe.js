@@ -3,30 +3,61 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 
 // --- free global terrain: Mapzen/AWS "Terrarium" elevation tiles (public dataset, no key)
+const MAXZ = 14;
+const tileCache = new Map();
+const tileOrder = [];
+const decoded = new Map(); // key -> Float32Array once loaded (synchronous access for physics)
+function getTile(z, x, y) {
+  const key = `${z}/${x}/${y}`;
+  if (tileCache.has(key)) return tileCache.get(key);
+  const p = (async () => {
+    const res = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`);
+    if (!res.ok) throw new Error('tile ' + res.status);
+    const bmp = await createImageBitmap(await res.blob());
+    const c = new OffscreenCanvas(256, 256);
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, 256, 256).data;
+    const h = new Float32Array(256 * 256);
+    for (let i = 0; i < h.length; i++) h[i] = Math.max(-5, d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768);
+    decoded.set(key, h);
+    return h;
+  })();
+  tileCache.set(key, p); tileOrder.push(key);
+  if (tileOrder.length > 600) { const k = tileOrder.shift(); tileCache.delete(k); decoded.delete(k); }
+  p.catch(() => { tileCache.delete(key); });
+  return p;
+}
+// Synchronous terrain height (m) from the elevation tiles at zoom 13, or undefined while the
+// tile is still downloading (the download is started). Used by the flight model.
+const HZ = 13;
+export function terrariumHeight(lat, lon) {
+  const n = 1 << HZ;
+  const fx = (lon / Math.PI + 1) / 2 * n;
+  const fy = (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n;
+  const tx = Math.floor(fx), ty = Math.floor(fy);
+  const h = decoded.get(`${HZ}/${tx}/${ty}`);
+  if (!h) { getTile(HZ, tx, ty); return undefined; }
+  const px = (fx - tx) * 256 - 0.5, py = (fy - ty) * 256 - 0.5;
+  const x0 = Math.max(0, Math.min(255, Math.floor(px))), y0 = Math.max(0, Math.min(255, Math.floor(py)));
+  const x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), ax = Math.max(0, Math.min(1, px - x0)), ay = Math.max(0, Math.min(1, py - y0));
+  return (h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax) * (1 - ay) + (h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax) * ay;
+}
+export async function terrariumHeightAsync(lat, lon) {
+  for (let i = 0; i < 60; i++) { const h = terrariumHeight(lat, lon); if (h !== undefined) return h; await new Promise(r => setTimeout(r, 100)); }
+  return undefined;
+}
+// physics height source for the current terrain setting
+export function makeHeightSampler(viewer) {
+  return (lat, lon) => {
+    const k = viewer._terrainKind;
+    if (k === 'none') return 0;
+    if (k === 'terrarium') return terrariumHeight(lat, lon);
+    return viewer.scene.globe.getHeight(Cesium.Cartographic.fromRadians(lon, lat));
+  };
+}
+
 function terrariumProvider() {
-  const MAXZ = 14;
-  const cache = new Map();
-  const order = [];
-  async function getTile(z, x, y) {
-    const key = `${z}/${x}/${y}`;
-    if (cache.has(key)) return cache.get(key);
-    const p = (async () => {
-      const res = await fetch(`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${key}.png`);
-      if (!res.ok) throw new Error('tile ' + res.status);
-      const bmp = await createImageBitmap(await res.blob());
-      const c = new OffscreenCanvas(256, 256);
-      const g = c.getContext('2d', { willReadFrequently: true });
-      g.drawImage(bmp, 0, 0);
-      const d = g.getImageData(0, 0, 256, 256).data;
-      const h = new Float32Array(256 * 256);
-      for (let i = 0; i < h.length; i++) h[i] = Math.max(-5, d[i * 4] * 256 + d[i * 4 + 1] + d[i * 4 + 2] / 256 - 32768);
-      return h;
-    })();
-    cache.set(key, p); order.push(key);
-    if (order.length > 400) cache.delete(order.shift());
-    p.catch(() => cache.delete(key));
-    return p;
-  }
   const W = 65;
   return new Cesium.CustomHeightmapTerrainProvider({
     width: W, height: W,
@@ -91,11 +122,11 @@ export async function createViewer(container, settings) {
   scene.fog.density = 1.2e-4;
   scene.fog.minimumBrightness = 0.05;
   scene.skyAtmosphere.show = true;
-  scene.highDynamicRange = true;
+  scene.highDynamicRange = settings.quality !== 'low';
   scene.postProcessStages.fxaa.enabled = true;
   if (scene.postProcessStages.bloom) scene.postProcessStages.bloom.enabled = false;
   scene.light = new Cesium.SunLight();
-  viewer.resolutionScale = Math.min(window.devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.25);
+  viewer.resolutionScale = settings.quality === 'low' ? 0.7 : Math.min(window.devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.25);
   await applyMapSettings(viewer, settings);
   return viewer;
 }

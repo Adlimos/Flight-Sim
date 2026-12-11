@@ -380,10 +380,12 @@ export async function buildAircraftModel(spec, opts = {}) {
     }
   });
 
-  // --- landing gear: one node per leg (rotates when retracting)
+  // --- landing gear. Per leg: an upper strut node that swings up on retraction, a child node with
+  // the oleo, axle and wheels that slides up the strut as it compresses (and steers on the nose leg),
+  // and gear doors that open while the gear is moving.
   const gearNodes = [];
   spec.gear.legs.forEach((l, i) => {
-    const gm = new Mesh(), tm = new Mesh();
+    const um = new Mesh(), lm = new Mesh(), tm = new Mesh(), hm = new Mesh();
     const r = l.r;
     const zc = l.z - r;
     const fusBot = f.h / 2 * 0.75;
@@ -392,14 +394,50 @@ export async function buildAircraftModel(spec, opts = {}) {
     else if (W.high || md.fus.sponsons) top = [l.x, l.y * 0.6, fusBot];
     else top = [l.x + 0.3, l.y, Math.min(zc - 0.4, W.z - Math.tan(W.dihedral * DEG) * Math.abs(l.y) + 0.1)];
     if (ga && !l.steer && !l.aux) top = [l.x, l.y * 0.35, fusBot];
-    strut(gm, top, [l.x, l.y, zc], Math.max(0.05, r * 0.18));
+    const bot = [l.x, l.y, zc];
+    const sr = Math.max(0.05, r * 0.18);
+    const stroke = l.stroke || 0.3;
+    // upper cylinder ends a little below the middle; the polished oleo overlaps it so it can slide
+    const split = 0.55;
+    const mid = top.map((v, k) => v + (bot[k] - v) * split);
+    strut(um, top, mid, sr * 1.35);
+    const oTop = top.map((v, k) => v + (bot[k] - v) * Math.max(0.05, split - (stroke * 1.2) / Math.max(0.3, Math.hypot(bot[0] - top[0], bot[1] - top[1], bot[2] - top[2]))));
+    strut(lm, oTop, bot, sr);
     const big = spec.mass.mtow > 150000, med = spec.mass.mtow > 30000;
     const wheels = [];
-    if (big && !l.steer) { for (const dx of [-0.75, 0.75]) for (const dy of [-0.55, 0.55]) wheels.push([l.x + dx, l.y + dy]); box(gm, l.x - 0.9, l.x + 0.9, l.y - 0.08, l.y + 0.08, zc - 0.08, zc + 0.08); }
+    if (big && !l.steer) { for (const dx of [-0.75, 0.75]) for (const dy of [-0.55, 0.55]) wheels.push([l.x + dx, l.y + dy]); box(lm, l.x - 0.9, l.x + 0.9, l.y - 0.08, l.y + 0.08, zc - 0.08, zc + 0.08); }
     else if (med || (big && l.steer)) { for (const dy of [-0.36 * r * 1.6, 0.36 * r * 1.6]) wheels.push([l.x, l.y + dy]); }
     else wheels.push([l.x, l.y]);
-    for (const [wx, wy] of wheels) cylinderY(tm, wx, wy, zc, r, Math.max(0.1, r * 0.55));
-    gearNodes.push({ leg: l, i, node: addNode('gear_' + l.name, [{ mesh: gm, material: MAT.metal }, { mesh: tm, material: MAT.tire }]), pivot: top });
+    const tw = Math.max(0.1, r * 0.55);
+    if (wheels.length > 1 && !(big && !l.steer)) box(lm, l.x - 0.05, l.x + 0.05, l.y - 0.36 * r * 1.6, l.y + 0.36 * r * 1.6, zc - 0.05, zc + 0.05);
+    for (const [wx, wy] of wheels) { cylinderY(tm, wx, wy, zc, r, tw); cylinderY(hm, wx, wy, zc, r * 0.5, tw + 0.03); }
+    // torque link so the compression reads clearly
+    box(lm, bot[0] - sr * 3, bot[0] - sr, bot[1] - sr * 0.4, bot[1] + sr * 0.4, (oTop[2] + bot[2]) / 2, bot[2]);
+    const lowIdx = addNode('gearlow_' + l.name, [{ mesh: lm, material: MAT.accent }, { mesh: tm, material: MAT.tire }, { mesh: hm, material: MAT.metal }], { nested: true });
+    const upIdx = addNode('gear_' + l.name, [{ mesh: um, material: MAT.metal }], { children: [lowIdx] });
+    // doors
+    const doors = [];
+    if (spec.gear.retract && !l.aux) {
+      const len = Math.hypot(bot[0] - top[0], bot[1] - top[1], bot[2] - top[2]) + r;
+      const dm = [new Mesh(), new Mesh()];
+      const zt = top[2] + 0.03, th = 0.04;
+      if (l.steer || W.high || md.fus.sponsons || ga) {
+        // pair of doors along the belly either side of the well, hinged on their outer edges
+        const w = Math.max(r * 1.15, 0.25), x0 = top[0] - len, x1 = top[0] + 0.2;
+        const yc = top[1];
+        box(dm[0], x0, x1, yc - w, yc, zt, zt + th);
+        box(dm[1], x0, x1, yc, yc + w, zt, zt + th);
+        doors.push({ node: addNode(`door_${l.name}_0`, [{ mesh: dm[0], material: MAT.fus }]), axis: { p: [x0, yc - w, zt], q: [x1, yc - w, zt] }, open: 85 * DEG });
+        doors.push({ node: addNode(`door_${l.name}_1`, [{ mesh: dm[1], material: MAT.fus }]), axis: { p: [x0, yc + w, zt], q: [x1, yc + w, zt] }, open: -85 * DEG });
+      } else {
+        // wing-root door over the bay the leg swings into, hinged on its inner edge
+        const sgn = Math.sign(l.y) || 1, w = Math.max(r * 1.2, 0.3);
+        const yIn = top[1] - sgn * len * 0.95, yOut = top[1] + sgn * 0.1;
+        box(dm[0], top[0] - w, top[0] + w, Math.min(yIn, yOut), Math.max(yIn, yOut), zt, zt + th);
+        doors.push({ node: addNode(`door_${l.name}_0`, [{ mesh: dm[0], material: MAT.wing }]), axis: { p: [top[0] - w, yIn, zt], q: [top[0] + w, yIn, zt] }, open: sgn * 80 * DEG });
+      }
+    }
+    gearNodes.push({ leg: l, i, node: upIdx, pivot: top, bottom: bot, stroke, doors: doors.map(d => ({ name: nodes[d.node].name, axis: d.axis, open: d.open })) });
   });
 
   // --- lights
@@ -440,7 +478,7 @@ export async function buildAircraftModel(spec, opts = {}) {
   }
   const propNodes = props.map(p => ({ ...p, node: addNode('prop' + p.i, [{ mesh: p.bl, material: MAT.blade }]), discNode: addNode('propdisc' + p.i, [{ mesh: p.dsc, material: MAT.disc }]) }));
   const lightNodes = { beacon: addNode('beacon', [{ mesh: beacon, material: MAT.red }]), strobe: addNode('strobe', [{ mesh: strobe, material: MAT.white }]), landing: addNode('landing', [{ mesh: land, material: MAT.white }]) };
-  const all = nodes.map((_, i) => i).filter(i => i !== body);
+  const all = nodes.map((_, i) => i).filter(i => i !== body && !nodes[i].nested);
   nodes[body].children = all;
   const rootChildren = [body];
 

@@ -46,9 +46,9 @@ export class FlightPlan {
     const corr = -Math.atan2(ct.xte, look);
     return { track: wrapPi(course + clamp(corr, -45 * DEG, 45 * DEG)), xte: ct.xte, course, along: ct.along, len: ct.len, to: b };
   }
+  // fly direct from the present position to waypoint `index`
   directTo(index, lat, lon) {
-    this.waypoints.splice(index, 0); // keep
-    this.waypoints[index - 1] = { ...this.waypoints[index - 1] };
+    index = Math.max(1, Math.min(index, this.waypoints.length - 1));
     this.waypoints.splice(index, 0, { ident: 'PPOS', lat, lon, kind: 'ppos' });
     this.active = index + 1;
   }

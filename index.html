@@ -3,13 +3,17 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>Skyfall — browser flight simulator</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <title>Waypoint — flight simulator on a real-world globe</title>
+  <meta name="description" content="A browser flight simulator with real-world terrain and imagery, 9,500 airports, twelve aircraft, autopilot, ATC and AI traffic." />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='8' fill='%2334424f'/%3E%3Cpath d='M8 30L32 10' stroke='%23e05ae0' stroke-width='4'/%3E%3Ccircle cx='32' cy='10' r='4' fill='%23e05ae0'/%3E%3C/svg%3E" />
 </head>
 <body>
   <div id="globe"></div>
+  <div id="cockpit"></div>
+  <div id="hud"></div>
+  <div id="panels"></div>
   <div id="ui"></div>
+  <div id="loading" hidden><div class="spinner" aria-hidden="true"></div><p></p></div>
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
