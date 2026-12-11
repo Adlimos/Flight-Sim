@@ -89,6 +89,9 @@ export class Cockpit {
     wrap.style.width = `${w * s}px`; wrap.style.height = `${h * s}px`;
     body.style.height = `${Math.min(h * s + 12, maxH + 12)}px`;
     this.scale = s;
+    // the start-up checklist sits above the panels in whatever room the outside view has left
+    const flow = this.el.querySelector('.ck-flow');
+    if (flow) flow.style.maxHeight = `${Math.max(84, innerHeight - this.el.offsetHeight - 70)}px`;
   }
   setFlow(v) { this.flowOpen = v; this.el.querySelector('.ck-flow').hidden = !v; this.el.querySelector('.ck-flowbtn').setAttribute('aria-expanded', v); this.sync(); }
 

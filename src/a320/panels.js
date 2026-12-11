@@ -61,7 +61,7 @@ export const SYN = (w, h, paths, boxes = [], extra = '') => `<svg class="syn" wi
   ${extra}</svg>`;
 
 // ===================================================================== OVERHEAD (1200 x 1040)
-export const OVH = { w: 1200, h: 1040 };
+export const OVH = { w: 1200, h: 1062 };
 export function overheadHTML() {
   const L = 10, C = 310, Rx = 900, LW = 290, CW = 580;
   const left = [
@@ -80,7 +80,7 @@ export function overheadHTML() {
     MOD(L, 683, LW, 80, PB(55, 34, 'maskMan', 'MASK MAN ON', 'ON', '', { guard: 'red', cls: 'nolegend' }) + PB(145, 34, 'paxOxy', 'PASSENGER', 'SYS ON', '') + PB(230, 34, 'crewOxy', 'CREW SUPPLY'), { title: 'OXYGEN' }),
     MOD(L, 768, LW, 70, RND(42, 32, 'callMech', 'MECH') + RND(105, 32, 'callFwd', 'FWD') + RND(168, 32, 'callAft', 'AFT') + PB(240, 28, 'callEmer', 'EMER', 'ON', 'CALL'), { title: 'CALLS' }),
     MOD(L, 843, LW, 120, RND(70, 52, 'rainRpl', 'RAIN RPLNT') + KNOB(190, 80, 'wiper', 'WIPER', [['OFF', 'OFF'], ['SLOW', 'SLOW'], ['FAST', 'FAST']], { style: 'white' }), { title: '' }),
-    MOD(L, 968, LW, 62, '', { cls: 'blank' }),
+    MOD(L, 968, LW, 85, '', { cls: 'blank' }),
   ];
   const right = [
     MOD(Rx, 10, LW, 125, T(145, 50, 'MAINTENANCE PANEL', 'dim'), { cls: 'blank' }),
@@ -91,7 +91,7 @@ export function overheadHTML() {
     MOD(Rx, 525, LW, 80, PB(50, 34, 'blower', 'BLOWER', 'OVRD') + PB(115, 34, 'extract', 'EXTRACT', 'OVRD') + PB(240, 34, 'cabFans', 'CAB FANS'), { title: 'VENTILATION' }),
     MOD(Rx, 610, LW, 80, PB(110, 34, 'manStart1', '1', 'ON', '') + PB(180, 34, 'manStart2', '2', 'ON', '') + T(145, 18, 'MAN START'), { title: 'ENG' }),
     MOD(Rx, 695, LW, 120, KNOB(100, 80, 'wiperR', 'WIPER', [['OFF', 'OFF'], ['SLOW', 'SLOW'], ['FAST', 'FAST']], { style: 'white' }) + RND(220, 52, 'rainRplR', 'RAIN RPLNT'), { title: '' }),
-    MOD(Rx, 820, LW, 210, '', { cls: 'blank' }),
+    MOD(Rx, 820, LW, 233, '', { cls: 'blank' }),
   ];
   // ---- centre column
   const fireSvg = '';
@@ -108,7 +108,7 @@ export function overheadHTML() {
     PB(100, 56, 'engPump1', 'ENG 1 PUMP') + PB(180, 56, 'ratMan', 'RAT MAN ON', 'ON', '', { guard: 'red', cls: 'nolegend' }) +
     PB(265, 56, 'bluePump', 'ELEC PUMP') + PB(360, 56, 'ptu', 'PTU') + PB(450, 56, 'engPump2', 'ENG 2 PUMP') + PB(528, 56, 'yellowElec', 'ELEC PUMP', 'ON') +
     T(265, 100, 'AUTO', 'tiny') + T(360, 100, 'AUTO', 'tiny'),
-    { side: 'HYD', svg: SYN(CW, 110, ['M100 0 V30', 'M265 0 V30', 'M450 0 V30', 'M528 0 V30', 'M450 10 H528', 'M100 18 H252 M278 18 H450', 'M360 18 V30', 'M180 0 V30'], [[156, 2, 48, 14, 'BLUE'], [70, 2, 0, 0, '']]) });
+    { side: 'HYD', svg: SYN(CW, 110, ['M100 0 V30', 'M265 0 V30', 'M450 0 V30', 'M528 0 V30', 'M450 10 H528', 'M100 18 H252 M278 18 H450', 'M360 18 V30']) });
   const fuel = MOD(C, 270, CW, 130,
     PB(290, 30, 'xFeed', 'X FEED', 'ON', 'OPEN') +
     PB(85, 90, 'pumpL1', '1') + PB(145, 90, 'pumpL2', '2') + T(115, 60, 'L TK PUMPS') +
@@ -116,9 +116,9 @@ export function overheadHTML() {
     PB(435, 90, 'pumpR1', '1') + PB(495, 90, 'pumpR2', '2') + T(465, 60, 'R TK PUMPS') + T(290, 126, 'AUTO', 'tiny'),
     { side: 'FUEL', svg: SYN(CW, 130, ['M115 48 V24>', 'M115 48 H272', 'M308 48 H465', 'M465 48 V24>', 'M230 48 V24>', 'M232 74 V48', 'M348 74 V48', 'M85 74 V70 H100 M130 70 H145 V74', 'M115 56 V48', 'M435 74 V70 H450 M480 70 H495 V74', 'M465 56 V48'], [[80, 8, 70, 16, 'ENG 1'], [208, 8, 44, 16, 'APU'], [430, 8, 70, 16, 'ENG 2']]) });
   const elec = MOD(C, 405, CW, 192,
-    at(195, 8, '<output class="volt" data-v="0"></output>') + at(385, 8, '<output class="volt" data-v="1"></output>') + T(195, 34, 'BAT 1', 'tiny') + T(385, 34, 'BAT 2', 'tiny') +
+    at(195, 8, '<output class="volt" data-v="0"></output>') + at(385, 8, '<output class="volt" data-v="1"></output>') + 
     PB(265, 26, 'bat1', '1') + PB(315, 26, 'bat2', '2') + T(290, 6, 'BAT') +
-    PB(40, 70, 'galyCab', 'GALY &amp;<br>CAB') + PB(395, 52, 'acEssFeed', 'AC ESS FEED', 'ALTN') + PB(540, 70, 'commercial', 'COMMER-<br>CIAL') +
+    PB(40, 70, 'galyCab', 'GALY &amp;<br>CAB') + PB(395, 50, 'acEssFeed', 'AC ESS FEED', 'ALTN') + PB(540, 70, 'commercial', 'COMMER-<br>CIAL') +
     PB(40, 146, 'idg1', 'IDG 1', 'DISC', 'FAULT', { guard: 'grid' }) + PB(105, 146, 'gen1', 'GEN 1') + PB(200, 146, 'apuGen', 'APU GEN') + PB(290, 146, 'busTie', 'BUS TIE') +
     PB(380, 146, 'extPwr', 'EXT PWR', 'ON', 'AVAIL') + PB(475, 146, 'gen2', 'GEN 2') + PB(540, 146, 'idg2', 'IDG 2', 'DISC', 'FAULT', { guard: 'grid' }) + T(290, 184, 'AUTO', 'tiny'),
     { side: 'ELEC', svg: SYN(CW, 192, ['M105 26 V90', 'M475 26 V90', 'M140 98 H245', 'M335 98 H440', 'M395 88 V98', 'M105 106 V120 H272 M308 120 H475 V106', 'M200 120 V128', 'M380 120 V128', 'M140 17 H165', 'M225 17 H247 M333 17 H355', 'M415 17 H440'], [[70, 9, 70, 16, 'DC BUS 1'], [440, 9, 70, 16, 'DC BUS 2'], [70, 90, 70, 16, 'AC BUS 1'], [245, 90, 90, 16, 'AC ESS BUS'], [440, 90, 70, 16, 'AC BUS 2']]) });
@@ -132,26 +132,26 @@ export function overheadHTML() {
     KNOB(375, 166, 'xBleed', 'X BLEED', [['SHUT', 'SHUT'], ['AUTO', 'AUTO'], ['OPEN', 'OPEN']], { style: 'white', gap: 8 }),
     { side: 'AIR COND', svg: SYN(CW, 195, ['M245 16 H262', 'M338 16 H347', 'M423 16 H487', 'M171 102 H425', 'M215 102 V80', 'M300 102 V80', 'M385 102 V80', 'M143 110 V126', 'M453 110 V126', 'M120 126 H368 M382 126 H450', 'M120 126 V134', 'M450 126 V134', 'M300 126 V134'], [[185, 8, 60, 16, 'COCKPIT'], [262, 8, 76, 16, 'FWD CABIN'], [347, 8, 76, 16, 'AFT CABIN'], [115, 94, 56, 16, 'PACK 1'], [425, 94, 56, 16, 'PACK 2']],
       '<circle cx="375" cy="126" r="6" class="valve"/><text x="168" y="121" class="sm">START</text><text x="414" y="121" class="sm">START</text>') });
-  const ai = MOD(C, 802, 225, 80, PB(40, 34, 'wingAI', 'WING', 'ON') + PB(125, 34, 'eng1AI', 'ENG 1', 'ON') + PB(185, 34, 'eng2AI', 'ENG 2', 'ON'), { title: 'ANTI ICE' });
-  const probe = MOD(C + 230, 802, 80, 80, PB(40, 34, 'probeHeat', 'AUTO', 'ON', ''), { title: 'PROBE/WINDOW<br>HEAT', cls: 'tight' });
-  const press = MOD(C + 315, 802, 265, 80,
-    TOG(28, 30, 'manVs', 'MAN V/S CTL', [['UP', 'UP'], ['N', ''], ['DN', 'DN']]) + PB(105, 34, 'pressMode', 'MODE SEL', 'MAN') +
-    KNOB(170, 52, 'ldgElev', 'LDG ELEV', [['AUTO', 'AUTO'], ['-2', '-2'], ['0', '0'], ['4', '4'], ['8', '8'], ['14', '14']], { style: 'white', r: 12, gap: 9, span: 200 }) +
-    PB(232, 34, 'ditching', 'DITCHING', 'ON', '', { guard: 'red', cls: 'nolegend' }), { title: 'CABIN PRESS' });
-  const extlt = MOD(C, 887, 300, 150,
-    TOG(30, 32, 'strobe', 'STROBE', [['ON', 'ON'], ['AUTO', 'AUTO'], ['OFF', 'OFF']]) + TOG(100, 32, 'beacon', 'BEACON', [['true', 'ON'], ['false', 'OFF']]) +
-    TOG(170, 32, 'wing', 'WING', [['true', 'ON'], ['false', 'OFF']]) + TOG(238, 32, 'navLogo', 'NAV &amp; LOGO', [['2', '2'], ['1', '1'], ['OFF', 'OFF']]) +
-    TOG(30, 100, 'rwyTurnoff', 'RWY TURN OFF', [['true', 'ON'], ['false', 'OFF']]) + TOG(100, 100, 'landL', 'L', [['ON', 'ON'], ['OFF', 'OFF'], ['RETRACT', 'RETRACT']]) +
-    TOG(170, 100, 'landR', 'R', [['ON', 'ON'], ['OFF', 'OFF'], ['RETRACT', 'RETRACT']]) + TOG(238, 100, 'nose', 'NOSE', [['TO', 'T.O.'], ['TAXI', 'TAXI'], ['OFF', 'OFF']]) + T(135, 74, 'LAND'),
+  const ai = MOD(C, 802, 225, 88, PB(40, 40, 'wingAI', 'WING', 'ON') + PB(125, 40, 'eng1AI', 'ENG 1', 'ON') + PB(185, 40, 'eng2AI', 'ENG 2', 'ON'), { title: 'ANTI ICE' });
+  const probe = MOD(C + 230, 802, 80, 88, PB(40, 42, 'probeHeat', 'AUTO', 'ON', ''), { title: 'PROBE/WINDOW<br>HEAT', cls: 'tight' });
+  const press = MOD(C + 315, 802, 265, 88,
+    TOG(28, 40, 'manVs', 'MAN V/S CTL', [['UP', 'UP'], ['N', ''], ['DN', 'DN']]) + PB(100, 40, 'pressMode', 'MODE SEL', 'MAN') +
+    KNOB(168, 64, 'ldgElev', 'LDG ELEV', [['AUTO', 'AUTO'], ['-2', '-2'], ['0', '0'], ['4', '4'], ['8', '8'], ['14', '14']], { style: 'white', r: 11, gap: 8, span: 220 }) +
+    PB(234, 40, 'ditching', 'DITCHING', 'ON', '', { guard: 'red', cls: 'nolegend' }), { title: 'CABIN PRESS' });
+  const extlt = MOD(C, 895, 300, 158,
+    TOG(30, 36, 'strobe', 'STROBE', [['ON', 'ON'], ['AUTO', 'AUTO'], ['OFF', 'OFF']]) + TOG(100, 36, 'beacon', 'BEACON', [['true', 'ON'], ['false', 'OFF']]) +
+    TOG(170, 36, 'wing', 'WING', [['true', 'ON'], ['false', 'OFF']]) + TOG(238, 36, 'navLogo', 'NAV &amp; LOGO', [['2', '2'], ['1', '1'], ['OFF', 'OFF']]) +
+    TOG(30, 108, 'rwyTurnoff', 'RWY TURN OFF', [['true', 'ON'], ['false', 'OFF']]) + TOG(100, 108, 'landL', 'L', [['ON', 'ON'], ['OFF', 'OFF'], ['RETRACT', 'RETRACT']]) +
+    TOG(170, 108, 'landR', 'R', [['ON', 'ON'], ['OFF', 'OFF'], ['RETRACT', 'RETRACT']]) + TOG(238, 108, 'nose', 'NOSE', [['TO', 'T.O.'], ['TAXI', 'TAXI'], ['OFF', 'OFF']]) + T(135, 82, 'LAND'),
     { title: 'EXT LT' });
-  const apu = MOD(C + 305, 887, 80, 150, PB(40, 40, 'apuMaster', 'MASTER SW', 'ON') + PB(40, 104, 'apuStart', 'START', 'ON', 'AVAIL'), { title: 'APU' });
-  const intlt = MOD(C + 390, 887, 190, 150,
-    KNOB(28, 46, 'ovhdLt', '', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 10, gap: 6 }) + T(28, 64, 'OVHD INTEG LT', 'tiny') +
-    TOG(70, 30, 'iceInd', 'ICE IND &amp;<br>STBY COMPASS', [['ON', 'ON'], ['OFF', 'OFF']]) + TOG(112, 30, 'dome', 'DOME', [['BRT', 'BRT'], ['DIM', 'DIM'], ['OFF', 'OFF']]) +
-    TOG(152, 30, 'annLt', 'ANN LT', [['TEST', 'TEST'], ['BRT', 'BRT'], ['DIM', 'DIM']]) +
-    T(95, 80, 'SIGNS', 'sub') +
-    TOG(24, 108, 'seatBelts', 'SEAT BELTS', [['true', 'ON'], ['false', 'OFF']]) + TOG(82, 108, 'noSmoking', 'NO SMOKING', [['ON', 'ON'], ['AUTO', 'AUTO'], ['OFF', 'OFF']]) +
-    TOG(140, 108, 'emerExit', 'EMER EXIT LT', [['ON', 'ON'], ['ARM', 'ARM'], ['OFF', 'OFF']]),
+  const apu = MOD(C + 305, 895, 80, 158, PB(40, 42, 'apuMaster', 'MASTER SW', 'ON') + PB(40, 108, 'apuStart', 'START', 'ON', 'AVAIL'), { title: 'APU' });
+  const intlt = MOD(C + 390, 895, 190, 158,
+    KNOB(26, 58, 'ovhdLt', '', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 9, gap: 6, span: 120 }) + T(26, 72, 'OVHD<br>INTEG LT', 'tiny') +
+    TOG(66, 44, 'iceInd', 'ICE IND &amp;<br>STBY COMPASS', [['ON', 'ON'], ['OFF', 'OFF']]) + TOG(108, 44, 'dome', 'DOME', [['BRT', 'BRT'], ['DIM', 'DIM'], ['OFF', 'OFF']]) +
+    TOG(150, 44, 'annLt', 'ANN LT', [['TEST', 'TEST'], ['BRT', 'BRT'], ['DIM', 'DIM']]) +
+    T(95, 90, 'SIGNS', 'sub') +
+    TOG(24, 116, 'seatBelts', 'SEAT BELTS', [['true', 'ON'], ['false', 'OFF']]) + TOG(82, 116, 'noSmoking', 'NO SMOKING', [['ON', 'ON'], ['AUTO', 'AUTO'], ['OFF', 'OFF']]) +
+    TOG(140, 116, 'emerExit', 'EMER EXIT LT', [['ON', 'ON'], ['ARM', 'ARM'], ['OFF', 'OFF']]),
     { title: 'INT LT' });
   return `<div class="board ovh-board" style="width:${OVH.w}px;height:${OVH.h}px">${left.join('')}${right.join('')}${fire}${hyd}${fuel}${elec}${air}${ai}${probe}${press}${extlt}${apu}${intlt}</div>`;
 }
@@ -192,16 +192,16 @@ export function mainHTML() {
     `<div class="du sb" style="left:14px;top:14px;width:118px;height:118px"><canvas data-du="isis"></canvas></div>` +
     `<div class="du sb" style="left:14px;top:142px;width:118px;height:58px"><canvas data-du="clk"></canvas></div>` + T(73, 206, 'CHRONO', 'tiny') +
     du('ewd', 140, 14) + du('sd', 140, 302) +
-    KNOB(73, 330, 'ecamUprBrt', 'UPPER', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 11, gap: 7 }) +
-    KNOB(73, 420, 'ecamLwrBrt', 'LOWER', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 11, gap: 7 }) + T(73, 288, 'ECAM', 'tiny'), { cls: 'mainp' });
+    KNOB(73, 345, 'ecamUprBrt', 'UPPER', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 11, gap: 7 }) +
+    KNOB(73, 440, 'ecamLwrBrt', 'LOWER', [['OFF', 'OFF'], ['BRT', 'BRT']], { style: 'round', r: 11, gap: 7 }) + T(73, 288, 'ECAM', 'tiny'), { cls: 'mainp' });
   const gear = MOD(1056, 138, 172, 590,
     at(86, 14, '<div class="ldg-ind"><span class="pb-name">LDG GEAR</span><div class="tris"><i data-g="0"></i><i data-g="1"></i><i data-g="2"></i></div></div>') +
     at(70, 80, '<button class="gear-lever" data-b="gear" aria-label="Landing gear lever"><span class="gl-up">UP</span><i class="gl-slot"></i><i class="gl-knob"></i><span class="gl-dn">DOWN</span></button>') +
     at(132, 120, '<i class="gear-arrow"></i>') +
-    TOG(46, 270, 'nwStrg', 'A/SKID &amp;<br>N/W STRG', [['ON', 'ON'], ['OFF', 'OFF']]) +
-    T(86, 318, 'AUTO/BRK', 'sub') +
-    [[1, 'LO'], [2, 'MED'], [3, 'MAX']].map(([v, l], i) => at(34 + i * 52, 346, `<button class="pb ab" data-ab="${v}"><span class="pb-name">${l}</span><span class="pb-face"><i class="top">DECEL</i><i class="bot">ON</i></span></button>`)).join('') +
-    at(86, 400, '<canvas class="brk-ind" width="150" height="112" aria-label="Accumulator and brake pressure"></canvas>') +
+    TOG(60, 300, 'nwStrg', 'A/SKID &amp;<br>N/W STRG', [['ON', 'ON'], ['OFF', 'OFF']]) +
+    T(86, 338, 'AUTO/BRK', 'sub') +
+    [[1, 'LO'], [2, 'MED'], [3, 'MAX']].map(([v, l], i) => at(34 + i * 52, 370, `<button class="pb ab" data-ab="${v}"><span class="pb-name">${l}</span><span class="pb-face"><i class="top">DECEL</i><i class="bot">ON</i></span></button>`)).join('') +
+    at(86, 422, '<canvas class="brk-ind" width="150" height="112" aria-label="Accumulator and brake pressure"></canvas>') +
     T(86, 540, 'BRK FAN', 'tiny') + at(86, 552, '<button class="pb" data-sw="brkFan" data-bot="ON" data-top="HOT" aria-label="Brake fan"><span class="pb-face"><i class="top">HOT</i><i class="bot">ON</i></span></button>'),
     { cls: 'mainp' });
   return `<div class="board main-board" style="width:${MAIN.w}px;height:${MAIN.h}px">${glare}${efis}${fcu}${capt}${center}${gear}</div>`;
@@ -263,7 +263,7 @@ export function pedestalHTML() {
     MOD(830, 178, 360, 212,
       at(250, 20, '<output class="xpdr-code"></output>') +
       KNOB(70, 74, 'xpdr', 'XPDR', [['STBY', 'STBY'], ['AUTO', 'AUTO'], ['ON', 'ON']], { style: 'white', r: 14 }) +
-      TOG(150, 52, 'altRptg', 'ALT RPTG', [['ON', 'ON'], ['OFF', 'OFF']]) +
+      TOG(128, 52, 'altRptg', 'ALT RPTG', [['ON', 'ON'], ['OFF', 'OFF']]) +
       at(250, 60, `<div class="keypad">${[1, 2, 3, 4, 5, 6, 7, 0].map(n => `<button data-xk="${n}">${n}</button>`).join('')}<button data-xk="clr">CLR</button><button data-xk="ident">IDENT</button></div>`) +
       KNOB(70, 170, 'tcas', 'TCAS', [['STBY', 'STBY'], ['TA', 'TA'], ['TARA', 'TA/RA']], { style: 'white', r: 14 }) +
       KNOB(160, 170, 'tcasRange', 'TRAFFIC', [['THRT', 'THRT'], ['ALL', 'ALL'], ['ABV', 'ABV'], ['BLW', 'BLW']], { style: 'round', r: 12 }), { title: 'ATC', cls: 'atcp' }),
