@@ -310,7 +310,7 @@ export const AIRCRAFT = [
       htail: { x: -5.0, z: 0.1, root: 2.6, tip: 0.9, span: 5.6, sweep: 40, dihedral: -10, allMoving: true },
       vtail: { x: -4.6, z: -0.7, root: 3.6, tip: 1.0, height: 3.2, sweep: 47 },
       engines: [{ kind: 'nozzle', x: -6.8, y: 0, z: 0.05, len: 1.6, dia: 1.15, intake: { x: 2.4, z: 0.95 } }],
-      livery: { body: '#8c939b', stripe: '#6f767e', tail: '#7b828a', wing: '#878e96', belly: '#a4aab0' },
+      livery: { body: '#a7aeb6', stripe: '#8f969e', tail: '#9aa1a9', wing: '#a0a7af', belly: '#b9bfc5' },
     },
   }),
   make({

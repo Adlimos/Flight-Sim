@@ -32,7 +32,7 @@ export class Mesh {
 }
 
 // nodes: [{ name, meshes: [{ mesh, material }], children: [indices], translation? }]
-// materials: [{ name, color:[r,g,b,a], metallic, roughness, emissive:[r,g,b], texture: imageIndex, alpha }]
+// materials: [{ name, color:[r,g,b,a], metallic, roughness, emissive:[r,g,b], texture: imageIndex, mrTexture: imageIndex, alpha }]
 // images: [Uint8Array png]
 export function buildGLB({ nodes, materials, images = [], rootChildren }) {
   const chunks = []; let byteLength = 0;
@@ -87,7 +87,7 @@ export function buildGLB({ nodes, materials, images = [], rootChildren }) {
     nodes: gnodes, meshes, accessors, bufferViews,
     materials: materials.map(m => ({
       name: m.name, doubleSided: true,
-      pbrMetallicRoughness: { baseColorFactor: m.color || [1, 1, 1, 1], metallicFactor: m.metallic ?? 0.1, roughnessFactor: m.roughness ?? 0.5, ...(m.texture !== undefined ? { baseColorTexture: { index: m.texture } } : {}) },
+      pbrMetallicRoughness: { baseColorFactor: m.color || [1, 1, 1, 1], metallicFactor: m.metallic ?? 0.1, roughnessFactor: m.roughness ?? 0.5, ...(m.texture !== undefined ? { baseColorTexture: { index: m.texture } } : {}), ...(m.mrTexture !== undefined ? { metallicRoughnessTexture: { index: m.mrTexture } } : {}) },
       ...(m.emissive ? { emissiveFactor: m.emissive } : {}),
       ...(m.alpha ? { alphaMode: 'BLEND' } : {}),
     })),

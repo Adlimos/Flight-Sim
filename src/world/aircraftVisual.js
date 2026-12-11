@@ -7,13 +7,13 @@ import { qrot } from '../sim/math.js';
 const modelCache = new Map();
 export function getModelData(spec, opts = {}) {
   const ci = !opts.noCustom && customModelInfo(spec.id);
-  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (ci ? ':custom:' + ci.name + ci.rot : '');
+  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (opts.texW ? ':' + opts.texW : '') + (ci ? ':custom:' + ci.name + ci.rot : '');
   if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(r => r ? {
     glb: r.bytes, custom: Cesium.Matrix4.fromArray(customTransform(r.info, spec)), nodeNames: [], movers: {}, gearNodes: [], propNodes: [],
   } : getModelData(spec, { ...opts, noCustom: true })));
   if (!modelCache.has(key)) {
     const s = opts.livery ? { ...spec, model: { ...spec.model, livery: opts.livery } } : spec;
-    modelCache.set(key, buildAircraftModel(s));
+    modelCache.set(key, buildAircraftModel(s, { texW: opts.texW }));
   }
   return modelCache.get(key);
 }
@@ -72,13 +72,31 @@ export class AircraftVisual {
     if (!this.ready) return;
     const n = this.nodes, mv = this.data.movers;
     const setHinge = (name, ang) => { const m = mv[name]; if (m && n[name]) n[name].matrix = hingeMatrix(m.axis, ang, new Cesium.Matrix4()); };
-    const ail = (st.surf?.ur || 0) * 0.35;
-    const flap = (st.flapFrac || 0) * 0.6 + (st.spoiler || 0) * 0;
-    setHinge('aileronL', -ail + (this.spec.model.wing.ogee ? -(st.surf?.up || 0) * 0.3 : 0));
-    setHinge('aileronR', -ail - (this.spec.model.wing.ogee ? (st.surf?.up || 0) * 0.3 : 0));
-    setHinge('flapL', -flap); setHinge('flapR', flap);
-    setHinge('elevator', -(st.surf?.up || 0) * 0.4);
-    setHinge('rudder', (st.surf?.uy || 0) * 0.4);
+    const up = st.surf?.up || 0, ur = st.surf?.ur || 0, uy = st.surf?.uy || 0;
+    const ail = ur * 0.35, flap = (st.flapFrac || 0) * 0.6, spl = (st.spoiler || 0) * 0.85;
+    // hinge axes all point to +y (or up for the rudder): positive angles move the trailing edge down
+    for (const name in mv) {
+      const m = mv[name];
+      if (!m.axis) continue;
+      if (!m.kind) { // models built before the kinds existed
+        if (name.startsWith('aileron')) setHinge(name, -ail);
+        else if (name === 'flapL') setHinge(name, -flap); else if (name === 'flapR') setHinge(name, flap);
+        else if (name === 'elevator') setHinge(name, -up * 0.4); else if (name === 'rudder') setHinge(name, uy * 0.4);
+        continue;
+      }
+      let a = 0;
+      switch (m.kind) {
+        case 'flap': a = flap; break;
+        case 'aileron': a = m.side > 0 ? -ail : ail; break;
+        case 'elevon': a = (m.side > 0 ? -ail : ail) * 0.8 - up * 0.3; break;
+        case 'spoiler': a = -spl; break;
+        case 'elevator': a = -up * 0.4; break;
+        case 'stab': a = -up * 0.3 + (m.side > 0 ? -ail : ail) * 0.35; break;
+        case 'rudder': a = uy * 0.4; break;
+        case 'droop': a = (st.droop ?? (st.gearPos ?? 1) * 12.5) * Math.PI / 180; break;
+      }
+      setHinge(name, a);
+    }
     // landing gear: doors open, legs swing, doors close; struts compress and the nose wheel steers
     const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
     for (const g of this.data.gearNodes) {
@@ -90,8 +108,13 @@ export class AircraftVisual {
       up.show = p < 0.985;
       if (swing > 0) {
         const pv = g.pivot;
-        const axis = L.steer || L.aux ? { p: pv, q: [pv[0], pv[1] + 1, pv[2]] } : { p: pv, q: [pv[0] + (L.y > 0 ? 1 : -1), pv[1], pv[2]] };
-        up.matrix = hingeMatrix(axis, swing * Math.PI / 2 * (L.steer ? -1 : 1), new Cesium.Matrix4());
+        if (g.swing) {
+          const d = g.swing.axis;
+          up.matrix = hingeMatrix({ p: pv, q: [pv[0] + d[0], pv[1] + d[1], pv[2] + d[2]] }, swing * Math.PI / 2 * g.swing.sign, new Cesium.Matrix4());
+        } else {
+          const axis = L.steer || L.aux ? { p: pv, q: [pv[0], pv[1] + 1, pv[2]] } : { p: pv, q: [pv[0] + (L.y > 0 ? 1 : -1), pv[1], pv[2]] };
+          up.matrix = hingeMatrix(axis, swing * Math.PI / 2 * (L.steer ? -1 : 1), new Cesium.Matrix4());
+        }
       } else up.matrix = Cesium.Matrix4.IDENTITY;
       if (low) {
         // slide along the strut: static compression is 45 % of the stroke

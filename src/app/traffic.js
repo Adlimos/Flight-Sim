@@ -82,7 +82,7 @@ export class Traffic {
   add({ state, stand, L, spec }) {
     spec ||= this.pickType(L);
     const cs = this.callsign(spec);
-    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline?.livery, minimumPixelSize: 4 });
+    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, texW: 2048, minimumPixelSize: 4 });
     const a = {
       spec, vis, L, state, ...cs, rest: restAttitude(spec),
       p: stand ? [...stand.p] : [0, 0], hdg: stand ? stand.hdg : 0, v: 0, alt: 0, vs: 0, pitch: 0, roll: 0,
