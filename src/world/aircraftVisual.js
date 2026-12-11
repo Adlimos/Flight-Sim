@@ -1,0 +1,103 @@
+// Renders an aircraft (player or AI) from a procedural GLB and drives its moving parts.
+import * as Cesium from 'cesium';
+import { buildAircraftModel } from '../models/aircraftModel.js';
+import { qrot } from '../sim/math.js';
+
+const modelCache = new Map();
+export function getModelData(spec, opts = {}) {
+  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '');
+  if (!modelCache.has(key)) {
+    const s = opts.livery ? { ...spec, model: { ...spec.model, livery: opts.livery } } : spec;
+    modelCache.set(key, buildAircraftModel(s));
+  }
+  return modelCache.get(key);
+}
+
+const scratchM = new Cesium.Matrix4(), scratchR = new Cesium.Matrix3();
+const enu = new Cesium.Matrix4();
+
+// body->ECEF model matrix. q: body->NED quaternion
+export function modelMatrix(lat, lon, alt, q, result = new Cesium.Matrix4()) {
+  const pos = Cesium.Cartesian3.fromRadians(lon, lat, alt);
+  Cesium.Transforms.eastNorthUpToFixedFrame(pos, undefined, enu);
+  const E = [enu[0], enu[1], enu[2]], N = [enu[4], enu[5], enu[6]], U = [enu[8], enu[9], enu[10]];
+  const toEcef = v => [N[0] * v[0] + E[0] * v[1] - U[0] * v[2], N[1] * v[0] + E[1] * v[1] - U[1] * v[2], N[2] * v[0] + E[2] * v[1] - U[2] * v[2]];
+  const f = toEcef(qrot(q, [1, 0, 0])), l = toEcef(qrot(q, [0, -1, 0])), u = toEcef(qrot(q, [0, 0, -1]));
+  return Cesium.Matrix4.fromArray([f[0], f[1], f[2], 0, l[0], l[1], l[2], 0, u[0], u[1], u[2], 0, pos.x, pos.y, pos.z, 1], 0, result);
+}
+
+// rotation about an axis through two body-frame points, expressed as a glTF (x fwd, y left, z up) node matrix
+function hingeMatrix(axis, angle, result) {
+  const P = [axis.p[0], -axis.p[1], -axis.p[2]], Q = [axis.q[0], -axis.q[1], -axis.q[2]];
+  const d = Cesium.Cartesian3.normalize(new Cesium.Cartesian3(Q[0] - P[0], Q[1] - P[1], Q[2] - P[2]), new Cesium.Cartesian3());
+  const rot = Cesium.Matrix3.fromQuaternion(Cesium.Quaternion.fromAxisAngle(d, angle), scratchR);
+  const p = new Cesium.Cartesian3(P[0], P[1], P[2]);
+  const rp = Cesium.Matrix3.multiplyByVector(rot, p, new Cesium.Cartesian3());
+  const t = Cesium.Cartesian3.subtract(p, rp, new Cesium.Cartesian3());
+  return Cesium.Matrix4.fromRotationTranslation(rot, t, result);
+}
+
+export class AircraftVisual {
+  constructor(scene, spec, opts = {}) {
+    this.scene = scene; this.spec = spec; this.opts = opts;
+    this.ready = false; this.model = null; this.t = 0;
+    this.lights = { beacon: true, strobe: true, landing: false, nav: true };
+    this.load();
+  }
+  async load() {
+    const data = await getModelData(this.spec, this.opts);
+    this.data = data;
+    this.model = await Cesium.Model.fromGltfAsync({
+      gltf: data.glb, upAxis: Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
+      minimumPixelSize: this.opts.minimumPixelSize ?? 0, maximumScale: 20000,
+      shadows: this.opts.shadows ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.DISABLED,
+      allowPicking: false, releaseGltfJson: false,
+    });
+    if (this.destroyed) { this.model.destroy(); return; }
+    this.scene.primitives.add(this.model);
+    this.model.readyEvent.addEventListener(() => { this.ready = true; this.nodes = {}; for (const n of data.nodeNames) this.nodes[n] = this.model.getNode(n); });
+  }
+  setShow(v) { if (this.model) this.model.show = v; }
+  // state: { lat, lon, alt, q, surf:{up,ur,uy}, flapFrac, gearPos, spoiler, props:[{angle,rpm}], droop }
+  update(st, dt) {
+    if (!this.model) return;
+    this.t += dt;
+    modelMatrix(st.lat, st.lon, st.alt, st.q, this.model.modelMatrix);
+    if (!this.ready) return;
+    const n = this.nodes, mv = this.data.movers;
+    const setHinge = (name, ang) => { const m = mv[name]; if (m && n[name]) n[name].matrix = hingeMatrix(m.axis, ang, new Cesium.Matrix4()); };
+    const ail = (st.surf?.ur || 0) * 0.35;
+    const flap = (st.flapFrac || 0) * 0.6 + (st.spoiler || 0) * 0;
+    setHinge('aileronL', -ail + (this.spec.model.wing.ogee ? -(st.surf?.up || 0) * 0.3 : 0));
+    setHinge('aileronR', -ail - (this.spec.model.wing.ogee ? (st.surf?.up || 0) * 0.3 : 0));
+    setHinge('flapL', -flap); setHinge('flapR', flap);
+    setHinge('elevator', -(st.surf?.up || 0) * 0.4);
+    setHinge('rudder', (st.surf?.uy || 0) * 0.4);
+    // gear retraction
+    for (const g of this.data.gearNodes) {
+      const node = n['gear_' + g.leg.name];
+      if (!node) continue;
+      const pos = this.spec.gear.retract && !g.leg.aux ? st.gearPos ?? 1 : 1;
+      node.show = pos > 0.03;
+      if (pos < 0.999 && pos > 0.03) {
+        const p = g.pivot;
+        const axis = g.leg.steer ? { p, q: [p[0], p[1] + 1, p[2]] } : { p, q: [p[0] + (g.leg.y > 0 ? 1 : -1), p[1], p[2]] };
+        node.matrix = hingeMatrix(axis, (1 - pos) * Math.PI / 2 * (g.leg.steer ? -1 : 1), new Cesium.Matrix4());
+      } else node.matrix = Cesium.Matrix4.IDENTITY;
+    }
+    // propellers
+    for (const p of this.data.propNodes) {
+      const ps = st.props?.[p.i] || { angle: 0, rpm: 0 };
+      const blades = n['prop' + p.i], disc = n['propdisc' + p.i];
+      const fast = ps.rpm > 900;
+      if (blades) { blades.show = !fast; blades.matrix = hingeMatrix({ p: p.pivot, q: [p.pivot[0] + 1, p.pivot[1], p.pivot[2]] }, ps.angle, new Cesium.Matrix4()); }
+      if (disc) disc.show = ps.rpm > 300;
+    }
+    // lights
+    const L = st.lights || this.lights;
+    if (n.beacon) n.beacon.show = L.beacon && (this.t % 1.2) < 0.12;
+    if (n.strobe) { const s = this.t % 1.4; n.strobe.show = L.strobe && (s < 0.05 || (s > 0.15 && s < 0.2)); }
+    if (n.landing) n.landing.show = !!L.landing;
+  }
+  destroy() { this.destroyed = true; if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } }
+}

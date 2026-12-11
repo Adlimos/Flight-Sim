@@ -1,0 +1,342 @@
+// Draws airports near the camera: textured runways with real markings, generated taxiways/aprons,
+// terminals, towers, hangars, and a full lighting system (edge, centreline, approach with sequenced
+// flashers, PAPI that responds to your glide path, taxiway edge lights).
+import * as Cesium from 'cesium';
+import { buildLayout, rectCorners } from './airportLayout.js';
+import { DEG, FT, distance, rng } from '../sim/math.js';
+
+const C = Cesium.Color;
+const COL = {
+  asphalt: C.fromCssColorString('#3b3d40'), shoulder: C.fromCssColorString('#55575a'), taxi: C.fromCssColorString('#45474a'),
+  apron: C.fromCssColorString('#8e9091'), grass: C.fromCssColorString('#5b6b3a'), yellow: C.fromCssColorString('#e8b923'),
+  glass: C.fromCssColorString('#5d7e96'), concrete: C.fromCssColorString('#b7b4ad'), hangar: C.fromCssColorString('#8a9399'),
+  tank: C.fromCssColorString('#e9e9e4'), carpark: C.fromCssColorString('#2f3133'),
+};
+
+// ---------------------------------------------------------------- textures
+function lightSprite() {
+  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const g = c.getContext('2d');
+  const gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
+  gr.addColorStop(0, 'rgba(255,255,255,1)'); gr.addColorStop(0.18, 'rgba(255,255,255,0.95)'); gr.addColorStop(0.4, 'rgba(255,255,255,0.35)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 64, 64);
+  return c;
+}
+let SPRITE;
+
+// 7-segment style glyphs for runway designators: segments a..g
+const SEGS = { '0': 'abcdef', '1': 'bc', '2': 'abged', '3': 'abgcd', '4': 'fgbc', '5': 'afgcd', '6': 'afgedc', '7': 'abc', '8': 'abcdefg', '9': 'abcdfg', 'L': 'fed', 'R': 'efabgx', 'C': 'afed' };
+function glyph(ch, w, h, t) {
+  // returns rectangles [x0,x1,y0,y1] in a cell (x across, y along: 0 = bottom nearest the threshold)
+  const out = [], s = SEGS[ch] || '';
+  const H = h, W = w;
+  const seg = { a: [0, W, H - t, H], b: [W - t, W, H / 2, H], c: [W - t, W, 0, H / 2], d: [0, W, 0, t], e: [0, t, 0, H / 2], f: [0, t, H / 2, H], g: [0, W, H / 2 - t / 2, H / 2 + t / 2], x: [W / 2, W, 0, H / 2 - t] };
+  for (const k of s) { const r = seg[k]; if (k === 'x') out.push([W * 0.45, W * 0.45 + t, 0, H / 2]); else if (!(ch === 'R' && k === 'c')) out.push(r); }
+  return out;
+}
+// runway paint as rectangles in runway coordinates: [lat0, lat1, d0, d1] with d measured from the `a` end
+function runwayMarkings(rw, size) {
+  const L = rw.L, W = rw.w, out = [];
+  const instrument = L > 1500 && size < 2;
+  const R = (lat0, lat1, d0, d1, end) => out.push(end === 0 ? [lat0, lat1, d0, d1] : [-lat1, -lat0, L - d1, L - d0]);
+  R(-W / 2 + 0.3, -W / 2 + 1.2, 0, L, 0); R(W / 2 - 1.2, W / 2 - 0.3, 0, L, 0);
+  for (const end of [0, 1]) {
+    const disp = rw.disp[end] || 0;
+    const nStripes = W >= 60 ? 16 : W >= 45 ? 12 : W >= 30 ? 8 : 6;
+    const sw = 1.8, half = nStripes / 2, gap = Math.max(0.9, (W / 2 - 3 - half * sw) / half);
+    for (let k = 0; k < half; k++) { const o = gap / 2 + k * (sw + gap) + 0.8; R(o, o + sw, disp + 6, disp + 36, end); R(-o - sw, -o, disp + 6, disp + 36, end); }
+    if (disp > 30) { for (let d = 10; d < disp - 20; d += 40) R(-0.5, 0.5, d, d + 20, end); R(-W / 2 + 1, W / 2 - 1, disp, disp + 3, end); }
+    // designator, readable by a pilot approaching this end
+    const ident = rw.idents[end] || '';
+    const num = ident.replace(/[LRC]$/, ''), side = (ident.match(/[LRC]$/) || [''])[0];
+    const gh = Math.min(18, W * 0.4), gw = gh * 0.5, t = Math.max(0.9, gh * 0.12);
+    const drawStr = (str, d0) => {
+      const total = str.length * gw + (str.length - 1) * gw * 0.45;
+      [...str].forEach((ch, i) => {
+        const x0 = -total / 2 + i * gw * 1.45;
+        for (const [a0, a1, b0, b1] of glyph(ch, gw, gh, t)) R(x0 + a0, x0 + a1, d0 + b0, d0 + b1, end);
+      });
+    };
+    drawStr(num, disp + 46);
+    if (side) drawStr(side, disp + 46 + gh + 6);
+    const afterNum = disp + 46 + gh + (side ? gh + 6 : 0) + 10;
+    if (instrument) {
+      const aw = Math.min(10, W * 0.2);
+      R(-W / 2 + 4, -W / 2 + 4 + aw, disp + 300, disp + 345, end); R(W / 2 - 4 - aw, W / 2 - 4, disp + 300, disp + 345, end);
+      for (const [d, n] of [[150, 3], [450, 2], [600, 2], [750, 1], [900, 1]]) for (let k = 0; k < n; k++) {
+        const off = W / 2 - 4 - k * 3.2;
+        R(-off, -off + 1.8, disp + d, disp + d + 22, end); R(off - 1.8, off, disp + d, disp + d + 22, end);
+      }
+    }
+    if (end === 0) rw._clStart = afterNum; else rw._clEnd = L - afterNum;
+  }
+  const cw = W > 40 ? 0.9 : 0.6;
+  for (let d = rw._clStart; d < rw._clEnd - 36; d += 60) R(-cw / 2, cw / 2, d, d + 36, 0);
+  return out;
+}
+
+function facadeTexture(kind) {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+  const g = c.getContext('2d');
+  if (kind === 'terminal') {
+    const gr = g.createLinearGradient(0, 0, 0, 128); gr.addColorStop(0, '#9fb6c6'); gr.addColorStop(1, '#4f6577');
+    g.fillStyle = gr; g.fillRect(0, 0, 256, 128);
+    g.fillStyle = 'rgba(30,40,50,0.55)'; for (let x = 0; x < 256; x += 16) g.fillRect(x, 0, 2, 128);
+    g.fillStyle = '#d8d8d4'; g.fillRect(0, 0, 256, 10); g.fillRect(0, 62, 256, 4);
+  } else if (kind === 'hangar') {
+    g.fillStyle = '#8e979d'; g.fillRect(0, 0, 256, 128);
+    g.fillStyle = 'rgba(0,0,0,0.18)'; for (let x = 0; x < 256; x += 6) g.fillRect(x, 0, 1, 128);
+    g.fillStyle = '#6d757a'; g.fillRect(20, 40, 216, 88);
+  } else {
+    g.fillStyle = '#b9b6ae'; g.fillRect(0, 0, 256, 128);
+    g.fillStyle = '#3b3f44'; for (let y = 14; y < 128; y += 28) g.fillRect(0, y, 256, 10);
+  }
+  return c;
+}
+
+export class AirportRenderer {
+  constructor(viewer, db) {
+    this.viewer = viewer; this.db = db; this.scene = viewer.scene;
+    this.loaded = new Map();   // ident -> { ds, lights, layout }
+    this.layouts = new Map();
+    this.radius = 32000;
+    this.sun = 0.5;
+    SPRITE ??= lightSprite();
+    this.texCache = { terminal: facadeTexture('terminal'), hangar: facadeTexture('hangar'), garage: facadeTexture('garage') };
+    this.pinned = new Set();
+    this.lastCheck = 0;
+  }
+  layout(apt) {
+    if (!this.layouts.has(apt.ident)) this.layouts.set(apt.ident, buildLayout(apt));
+    return this.layouts.get(apt.ident);
+  }
+  pin(ident) { this.pinned.add(ident); }
+
+  update(lat, lon, now, camPos, sunElev) {
+    this.sun = sunElev;
+    if (now - this.lastCheck > 2000) {
+      this.lastCheck = now;
+      const near = this.db.near(lat, lon, this.radius).filter(x => x.item.type < 2 || x.d < 15000).slice(0, 8).map(x => x.item);
+      for (const id of this.pinned) { const a = this.db.get(id); if (a && !near.includes(a) && distance(lat, lon, a.lat, a.lon) < 80000) near.push(a); }
+      const want = new Set(near.map(a => a.ident));
+      for (const [id, v] of this.loaded) if (!want.has(id) && distance(lat, lon, v.apt.lat, v.apt.lon) > this.radius * 1.4) this.unload(id);
+      for (const a of near) if (!this.loaded.has(a.ident)) this.load(a);
+    }
+    this.animateLights(now, camPos);
+  }
+
+  load(apt) {
+    const L = this.layout(apt);
+    const P = L.P;
+    const ds = new Cesium.CustomDataSource(apt.ident);
+    this.viewer.dataSources.add(ds);
+    const E = ds.entities;
+    const pos = pts => pts.map(([x, y]) => { const [la, lo] = P.toGeo(x, y); return Cesium.Cartesian3.fromRadians(lo, la); });
+    const lights = new Cesium.BillboardCollection({ scene: this.scene });
+    this.scene.primitives.add(lights);
+    const rec = { apt, ds, lights, layout: L, papi: [], flash: [], dayDim: [] };
+    this.loaded.set(apt.ident, rec);
+
+    // aprons
+    for (const a of L.aprons) E.add({ polygon: { hierarchy: pos(rectCorners(a.rect)), material: COL.apron, zIndex: 0, classificationType: Cesium.ClassificationType.TERRAIN } });
+    // taxiways
+    for (const t of L.taxiways) {
+      E.add({ corridor: { positions: pos(t.pts), width: t.w + 8, material: COL.shoulder.withAlpha(0.9), zIndex: 1, cornerType: Cesium.CornerType.ROUNDED, classificationType: Cesium.ClassificationType.TERRAIN } });
+      E.add({ corridor: { positions: pos(t.pts), width: t.w, material: COL.taxi, zIndex: 2, cornerType: Cesium.CornerType.ROUNDED, classificationType: Cesium.ClassificationType.TERRAIN } });
+      E.add({ corridor: { positions: pos(t.pts), width: 0.5, material: COL.yellow, zIndex: 5, classificationType: Cesium.ClassificationType.TERRAIN } });
+    }
+    // runways
+    for (const rw of L.runways) {
+      const corners = [[rw.a, -1], [rw.b, -1], [rw.b, 1], [rw.a, 1]].map(([p, s]) => [p[0] + rw.n[0] * s * rw.w / 2, p[1] + rw.n[1] * s * rw.w / 2]);
+      const shoulder = [[rw.a, -1, -1], [rw.b, -1, 1], [rw.b, 1, 1], [rw.a, 1, -1]].map(([p, s, e]) => [p[0] + rw.n[0] * s * (rw.w / 2 + 7.5) + rw.u[0] * e * 30, p[1] + rw.n[1] * s * (rw.w / 2 + 7.5) + rw.u[1] * e * 30]);
+      if (rw.surface > 1) {
+        E.add({ polygon: { hierarchy: pos(corners), material: rw.surface === 2 ? COL.grass.brighten(0.15, new C()) : C.fromCssColorString('#8d7b5e'), zIndex: 3, classificationType: Cesium.ClassificationType.TERRAIN } });
+        continue;
+      }
+      E.add({ polygon: { hierarchy: pos(shoulder), material: COL.shoulder, zIndex: 2, classificationType: Cesium.ClassificationType.TERRAIN } });
+      E.add({ polygon: { hierarchy: pos(corners), material: rw.surface === 1 ? C.fromCssColorString('#7d7d79') : COL.asphalt, zIndex: 3, classificationType: Cesium.ClassificationType.TERRAIN } });
+      // rubber deposits in the touchdown zones
+      for (const [d0, d1] of [[80, 700], [rw.L - 700, rw.L - 80]]) {
+        const q = [[d0, -rw.w * 0.22], [d1, -rw.w * 0.22], [d1, rw.w * 0.22], [d0, rw.w * 0.22]].map(([d, l]) => [rw.a[0] + rw.u[0] * d + rw.n[0] * l, rw.a[1] + rw.u[1] * d + rw.n[1] * l]);
+        E.add({ polygon: { hierarchy: pos(q), material: C.BLACK.withAlpha(0.28), zIndex: 4, classificationType: Cesium.ClassificationType.TERRAIN } });
+      }
+      const paint = runwayMarkings(rw, L.size);
+      const white = C.fromCssColorString('#f1f1ec');
+      const geo = paint.map(([l0, l1, d0, d1]) => [[d0, l0], [d1, l0], [d1, l1], [d0, l1]].map(([d, l]) => [rw.a[0] + rw.u[0] * d + rw.n[0] * l, rw.a[1] + rw.u[1] * d + rw.n[1] * l]));
+      // one batched ground primitive per runway for all its paint
+      const inst = geo.map(q => new Cesium.GeometryInstance({ geometry: new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(pos(q)) }), attributes: { color: Cesium.ColorGeometryInstanceAttribute.fromColor(white) } }));
+      rec.paint ??= [];
+      rec.paint.push(inst);
+    }
+    // hold-short markings + stand lead-in lines
+    for (const h of L.holds) {
+      const n = h.dir, u = [n[1], -n[0]];
+      const w = (L.size === 0 ? 23 : 18) / 2 + 2;
+      for (const off of [0, 1.2, 3.2, 4.4]) {
+        const c0 = [h.p[0] + n[0] * off, h.p[1] + n[1] * off];
+        E.add({ corridor: { positions: pos([[c0[0] - u[0] * w, c0[1] - u[1] * w], [c0[0] + u[0] * w, c0[1] + u[1] * w]]), width: 0.35, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
+      }
+    }
+    for (const s of L.stands) {
+      E.add({ corridor: { positions: pos([s.lead, s.p]), width: 0.4, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
+    }
+    // buildings
+    const rot = (u) => Math.atan2(u[0], u[1]);
+    for (const b of L.buildings) {
+      const [la, lo] = P.toGeo(...b.c);
+      const hdg = rot(b.u) - Math.PI / 2;
+      const orient = Cesium.Transforms.headingPitchRollQuaternion(Cesium.Cartesian3.fromRadians(lo, la), new Cesium.HeadingPitchRoll(hdg, 0, 0));
+      const at = (h) => Cesium.Cartesian3.fromRadians(lo, la, h);
+      const rel = Cesium.HeightReference.RELATIVE_TO_GROUND;
+      if (b.kind === 'tower') {
+        E.add({ position: at(b.h * 0.42), cylinder: { length: b.h * 0.84, topRadius: 3.2, bottomRadius: 4.5, material: COL.concrete, heightReference: rel } });
+        E.add({ position: at(b.h * 0.89), cylinder: { length: b.h * 0.1, topRadius: 7.5, bottomRadius: 5.5, material: COL.glass.withAlpha(0.95), heightReference: rel } });
+        E.add({ position: at(b.h * 0.96), cylinder: { length: b.h * 0.04, topRadius: 4, bottomRadius: 8, material: C.fromCssColorString('#d9d9d4'), heightReference: rel } });
+        E.add({ position: at(b.h + 6), cylinder: { length: 12, topRadius: 0.2, bottomRadius: 0.4, material: C.RED, heightReference: rel } });
+      } else if (b.kind === 'tank') {
+        E.add({ position: at(b.h / 2), cylinder: { length: b.h, topRadius: b.l / 2, bottomRadius: b.l / 2, material: COL.tank, heightReference: rel } });
+      } else {
+        const img = this.texCache[b.kind] || this.texCache.garage;
+        E.add({ position: at(b.h / 2), orientation: orient, box: { dimensions: new Cesium.Cartesian3(b.l, b.w, b.h), material: new Cesium.ImageMaterialProperty({ image: img, repeat: new Cesium.Cartesian2(Math.max(1, Math.round(b.l / 40)), 1) }), heightReference: rel } });
+        if (b.kind === 'terminal') E.add({ position: at(b.h + 0.6), orientation: orient, box: { dimensions: new Cesium.Cartesian3(b.l + 6, b.w + 6, 1.2), material: C.fromCssColorString('#d6d6d2'), heightReference: rel } });
+      }
+    }
+    // jet bridges
+    if (L.size < 2) {
+      const term = L.buildings.find(b => b.kind === 'terminal');
+      if (term) for (const s of L.stands) {
+        const n = [Math.sin(s.hdg), Math.cos(s.hdg)];
+        const tEdge = [s.p[0] + n[0] * (L.size === 0 ? 40 : 30), s.p[1] + n[1] * (L.size === 0 ? 40 : 30)];
+        const a = [s.p[0] + n[0] * 14 - n[1] * 4, s.p[1] + n[1] * 14 + n[0] * 4];
+        const mid = [(a[0] + tEdge[0]) / 2, (a[1] + tEdge[1]) / 2];
+        const lenB = Math.hypot(tEdge[0] - a[0], tEdge[1] - a[1]);
+        const [la, lo] = P.toGeo(...mid);
+        const hdgB = Math.atan2(tEdge[0] - a[0], tEdge[1] - a[1]) - Math.PI / 2;
+        E.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 5), orientation: Cesium.Transforms.headingPitchRollQuaternion(Cesium.Cartesian3.fromRadians(lo, la), new Cesium.HeadingPitchRoll(hdgB, 0, 0)), box: { dimensions: new Cesium.Cartesian3(lenB, 3.2, 3), material: C.fromCssColorString('#c9ccd0'), heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND } });
+      }
+    }
+    // paint goes on top of the entity ground geometry: add once those are ready
+    const addPaint = () => {
+      for (const inst of rec.paint || []) {
+        const prim = new Cesium.GroundPrimitive({ geometryInstances: inst, appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }), classificationType: Cesium.ClassificationType.TERRAIN, asynchronous: true });
+        (rec.prims ??= []).push(this.scene.groundPrimitives.add(prim));
+      }
+    };
+    setTimeout(addPaint, 400);
+    this.buildLights(rec);
+  }
+
+  buildLights(rec) {
+    const L = rec.layout, P = L.P, B = rec.lights;
+    const add = (x, y, color, size = 7, kind = 'edge') => {
+      const [la, lo] = P.toGeo(x, y);
+      const b = B.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 0.6), image: SPRITE, color, width: size, height: size, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, scaleByDistance: new Cesium.NearFarScalar(150, 1.6, 12000, 0.45), disableDepthTestDistance: 0 });
+      b._base = color.clone(); b._kind = kind;
+      return b;
+    };
+    const W = C.fromCssColorString('#fff7e0'), Y = C.fromCssColorString('#ffcf4a'), G = C.fromCssColorString('#3dff7a'), Rd = C.fromCssColorString('#ff3b30'), Bl = C.fromCssColorString('#3a7bff');
+    for (const rw of L.runways) {
+      if (!rw.lighted || rw.surface > 1) continue;
+      const pt = (d, lat) => [rw.a[0] + rw.u[0] * d + rw.n[0] * lat, rw.a[1] + rw.u[1] * d + rw.n[1] * lat];
+      for (let d = 0; d <= rw.L; d += 60) for (const s of [-1, 1]) {
+        const caution = d > rw.L - 600 || d < 600;
+        add(...pt(d, s * (rw.w / 2 + 1.5)), caution ? Y : W, 7, 'edge');
+      }
+      // thresholds (green) and ends (red), both directions
+      for (let lat = -rw.w / 2; lat <= rw.w / 2; lat += 3.5) {
+        add(...pt(-2, lat), G, 8, 'thr'); add(...pt(rw.L + 2, lat), G, 8, 'thr');
+        add(...pt(2, lat), Rd, 6, 'end'); add(...pt(rw.L - 2, lat), Rd, 6, 'end');
+      }
+      if (rw.L > 2400 && L.size === 0) for (let d = 15; d < rw.L; d += 30) {
+        const toEnd = Math.min(d, rw.L - d);
+        add(...pt(d, 0), toEnd < 300 ? Rd : toEnd < 900 && (Math.floor(d / 30) % 2) ? Rd : W, 5, 'cl');
+      }
+      // approach lights + PAPI for each end
+      for (const end of [0, 1]) {
+        const th = end === 0 ? 0 : rw.L, dir = end === 0 ? -1 : 1;
+        const side = end === 0 ? -1 : 1;
+        if (rw.L > 1800 && L.size < 2) {
+          const alsLen = L.size === 0 ? 900 : 420;
+          for (let d = 30; d <= alsLen; d += 30) {
+            for (let k = -2; k <= 2; k++) add(...pt(th + dir * d, k * 1.0), W, 7, 'als');
+            if (d === 300) for (let k = -15; k <= 15; k += 1.5) add(...pt(th + dir * d, k), W, 7, 'als');
+            if (d >= 330) rec.flash.push({ b: add(...pt(th + dir * d, 0), C.WHITE, 16, 'flash'), d, len: alsLen });
+          }
+        }
+        // PAPI: 4 units on the left of the landing direction, abeam the aiming point
+        if (rw.L > 1000) {
+          const dTh = end === 0 ? 300 + (rw.disp[0] || 0) : rw.L - 300 - (rw.disp[1] || 0);
+          const units = [];
+          for (let k = 0; k < 4; k++) {
+            const lat = side * (rw.w / 2 + 15 + k * 9) * -1;
+            const p = pt(dTh, end === 0 ? -(rw.w / 2 + 15 + k * 9) : (rw.w / 2 + 15 + k * 9));
+            const [la, lo] = P.toGeo(...p);
+            units.push({ b: add(...p, W, 11, 'papi'), pos: Cesium.Cartesian3.fromRadians(lo, la, 0), angle: [3.5, 3.17, 2.83, 2.5][k] });
+          }
+          rec.papi.push(...units);
+        }
+      }
+    }
+    // taxiway edge lights (blue) on the main taxiway
+    for (const t of L.taxiways) {
+      if (L.size === 2) break;
+      const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
+      const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d], n = [-u[1], u[0]];
+      for (let s = 0; s <= d; s += 45) for (const k of [-1, 1]) add(a[0] + u[0] * s + n[0] * k * (t.w / 2 + 1), a[1] + u[1] * s + n[1] * k * (t.w / 2 + 1), Bl, 5, 'taxi');
+    }
+  }
+
+  animateLights(now, camPos) {
+    const night = Cesium.Math.clamp(1 - (this.sun + 4) / 10, 0, 1); // 1 at night, 0 in bright day
+    const vis = 0.08 + 0.92 * night;
+    for (const rec of this.loaded.values()) {
+      for (const b of rec.lights._billboards || []) {
+        if (!b || b._kind === 'papi' || b._kind === 'flash') continue;
+        b.color = b._base.withAlpha(vis * (b._kind === 'taxi' ? 0.85 : 1), b.color);
+      }
+      // sequenced flashers ("the rabbit"): runs towards the threshold twice per second
+      const ph = (now / 500) % 1;
+      for (const f of rec.flash) {
+        const t = 1 - (f.d - 330) / (f.len - 330);
+        f.b.color = C.WHITE.withAlpha(Math.abs(ph - t) < 0.04 ? 1 : 0, f.b.color);
+      }
+      // PAPI shows white above, red below each unit's setting angle
+      if (camPos) for (const u of rec.papi) {
+        const d = Cesium.Cartesian3.distance(camPos, u.pos);
+        const up = Cesium.Cartesian3.normalize(u.pos, new Cesium.Cartesian3());
+        const rel = Cesium.Cartesian3.subtract(camPos, u.pos, new Cesium.Cartesian3());
+        const h = Cesium.Cartesian3.dot(rel, up);
+        const ang = Math.asin(Cesium.Math.clamp(h / Math.max(d, 1), -1, 1)) / DEG;
+        u.b.color = (ang > u.angle ? C.fromCssColorString('#fff8e8') : C.fromCssColorString('#ff2a1f')).withAlpha(d < 15000 ? 1 : 0, u.b.color);
+      }
+    }
+  }
+
+  unload(id) {
+    const r = this.loaded.get(id);
+    if (!r) return;
+    this.viewer.dataSources.remove(r.ds, true);
+    for (const p of r.prims || []) this.scene.groundPrimitives.remove(p);
+    this.scene.primitives.remove(r.lights);
+    this.loaded.delete(id);
+  }
+  // is a local point on a paved surface (runway / taxiway / apron)?
+  surfaceAt(lat, lon) {
+    for (const r of this.loaded.values()) {
+      if (distance(lat, lon, r.apt.lat, r.apt.lon) > 8000) continue;
+      const L = r.layout, p = L.P.toLocal(lat, lon);
+      for (const rw of L.runways) {
+        const d = [p[0] - rw.mid[0], p[1] - rw.mid[1]];
+        if (Math.abs(d[0] * rw.u[0] + d[1] * rw.u[1]) <= rw.L / 2 + 30 && Math.abs(d[0] * rw.n[0] + d[1] * rw.n[1]) <= rw.w / 2 + 7) return rw.surface <= 1 ? 'paved' : 'grass';
+      }
+      for (const t of L.taxiways) for (let i = 0; i < t.pts.length - 1; i++) {
+        const a = t.pts[i], b = t.pts[i + 1], ab = [b[0] - a[0], b[1] - a[1]], l2 = ab[0] ** 2 + ab[1] ** 2;
+        const tt = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2));
+        if (Math.hypot(p[0] - a[0] - ab[0] * tt, p[1] - a[1] - ab[1] * tt) < t.w / 2 + 4) return 'paved';
+      }
+      for (const a of L.aprons) { const d = [p[0] - a.rect.c[0], p[1] - a.rect.c[1]]; if (Math.abs(d[0] * a.rect.u[0] + d[1] * a.rect.u[1]) <= a.rect.hl && Math.abs(d[0] * a.rect.n[0] + d[1] * a.rect.n[1]) <= a.rect.hw) return 'paved'; }
+    }
+    return 'grass';
+  }
+}
