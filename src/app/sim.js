@@ -162,6 +162,7 @@ export class Sim {
     const env = {
       wind: this.weather.wind(dt, altFt, aglFt, fm.tas),
       ground: g, isaDev: this.weather.isaDev, qnh: this.weather.qnhPa, bleedOk: this.sys ? this.sys.bleedOk : true, fuelFactor: 1,
+      bleedFor: this.sys ? i => this.sys.bleedFor(i) : null, fuelCut: this.sys ? this.sys.fuelCut : null,
     };
     this.env = env;
     if (this.sys) this.sys.update(dt, env);
@@ -172,9 +173,16 @@ export class Sim {
       ap.update(h, env);
       this.fcs.update(h, inp, ap);
       if (this.sys) this.sys.applyControls(h);
-      const lever = ap.athr && ap.out.throttle !== undefined ? ap.out.throttle : this.throttle;
+      let lever;
+      if (this.advanced) {
+        // Airbus thrust levers: at or below the CL detent A/THR is active and limited by the
+        // lever; beyond CL (FLX/MCT, TOGA) thrust is manual. Idle disconnects A/THR action.
+        const L = this.throttle;
+        this.athrActive = ap.athr && L > 0.03 && L <= 0.8 && !this.revHeld;
+        lever = this.athrActive && ap.out.throttle !== undefined ? Math.min(ap.out.throttle, 0.9 * Math.min(1, L / 0.78)) : L > 0.8 ? 0.9 + (L - 0.8) / 0.2 * 0.1 : L / 0.78 * 0.9;
+      } else lever = ap.athr && ap.out.throttle !== undefined ? ap.out.throttle : this.throttle;
       for (const e of fm.engines) { e.throttle = lever; e.reverse = this.revHeld && fm.onGround; }
-      if (ap.retard && ap.athr) this.throttle = 0;
+      if (ap.retard && ap.athr && !this.advanced) this.throttle = 0;
       if (this.tug) this.tugStep(h);
       fm.step(h, env);
       if (fm.crashed) break;
@@ -220,6 +228,15 @@ export class Sim {
   fma() {
     const ap = this.ap, G = '#4fdc6b', C = '#36c5e0', W = '#f2f5f7', M = '#e05ae0', A = '#f2a33a';
     if (!ap.hasAP) return [[], [], [{ t: 'NO AUTOPILOT', c: '#8a97a3' }], [], []];
+    const L = this.throttle, adv = this.advanced;
+    const man = adv && L > 0.8 ? { t: L > 0.95 ? 'MAN TOGA' : 'MAN FLX', c: W, box: true } : null;
+    const lvr = adv && ap.athr && L > 0.8 && !this.fm.onGround && this.fm.agl / FT > 1000 ? { t: 'LVR CLB', c: W, flash: true } : null;
+    if (adv && (man || lvr || (ap.athr && !this.athrActive))) {
+      const st0 = [ap.engaged ? { t: 'AP1', c: W } : null, { t: (ap.fd ? '1 FD 2' : ''), c: W }, ap.athr ? { t: 'A/THR', c: this.athrActive ? W : C } : null];
+      const vert0 = ap.engaged || ap.fd ? { ALT: 'ALT', VS: `V/S ${ap.vs > 0 ? '+' : ''}${ap.vs}`, FLCH: ap.alt > this.fm.alt / FT ? 'OP CLB' : 'OP DES', VNAV: ap.phase === 'DES' || ap.phase === 'APP' ? 'DES' : 'CLB', GS: 'G/S', FLARE: 'FLARE', ROLLOUT: 'ROLL OUT' }[ap.vert] : '';
+      const lat0 = { HDG: 'HDG', LNAV: 'NAV', LOC: 'LOC', ROLLOUT: 'ROLL OUT' }[ap.lat];
+      return [[man || lvr || (ap.athr && L <= 0.03 ? { t: 'THR IDLE', c: A } : null)], [vert0 ? { t: vert0, c: G } : null, ap.armed.gs ? { t: 'G/S', c: C } : null], [lat0 ? { t: lat0, c: G } : null, ap.armed.loc ? { t: 'LOC', c: C } : null], [], st0];
+    }
     const thr = ap.athr ? [{ t: { SPEED: ap.spdManaged ? 'SPEED' : 'SPEED', CLB: 'THR CLB', IDLE: 'THR IDLE' }[ap.thrMode] || ap.thrMode, c: G, box: true }] : [this.fm.engines[0].throttle > 0.95 && this.fm.onGround ? { t: 'MAN TOGA', c: W } : null];
     const vert = ap.engaged || ap.fd ? { ALT: 'ALT', VS: `V/S ${ap.vs > 0 ? '+' : ''}${ap.vs}`, FLCH: ap.alt > this.fm.alt / FT ? 'OP CLB' : 'OP DES', VNAV: ap.phase === 'DES' || ap.phase === 'APP' ? 'DES' : 'CLB', GS: 'G/S', FLARE: 'FLARE', ROLLOUT: 'ROLL OUT' }[ap.vert] : '';
     const lat = { HDG: 'HDG', LNAV: 'NAV', LOC: 'LOC', ROLLOUT: 'ROLL OUT' }[ap.lat];

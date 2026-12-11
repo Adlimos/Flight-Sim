@@ -64,7 +64,7 @@ export function drawPFD(g, W, H, sim, opts = {}) {
     g.strokeStyle = AV.green; g.lineWidth = 2; g.beginPath(); g.arc(fx, fy, 6, 0, 7); g.moveTo(fx - 16, fy); g.lineTo(fx - 6, fy); g.moveTo(fx + 6, fy); g.lineTo(fx + 16, fy); g.moveTo(fx, fy - 6); g.lineTo(fx, fy - 13); g.stroke();
   }
   // ILS deviation
-  if (ap.ils && ap.locDev !== null && ap.locDev !== undefined && Math.abs(ap.locDev) < 10 && ap.ilsDist < 30 * 1852) {
+  if (opts.ls !== false && ap.ils && ap.locDev !== null && ap.locDev !== undefined && Math.abs(ap.locDev) < 10 && ap.ilsDist < 30 * 1852) {
     g.fillStyle = AV.magenta;
     const lx = cx + clamp(-ap.locDev / 2.5, -1, 1) * R * 0.8;
     g.beginPath(); g.moveTo(lx, cy + R * 1.12 - 8); g.lineTo(lx + 9, cy + R * 1.12); g.lineTo(lx, cy + R * 1.12 + 8); g.lineTo(lx - 9, cy + R * 1.12); g.fill();

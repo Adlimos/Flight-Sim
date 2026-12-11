@@ -157,8 +157,8 @@ export class FlightModel {
     // --- engines
     const fuelOk = this.fuel > 0.1;
     let ff = 0;
-    for (const e of this.engines) {
-      const T = e.step(dt, atm, mach, Math.max(0, u), { fuelOk, bleedOk: env.bleedOk !== false });
+    this.engines.forEach((e, ei) => {
+      const T = e.step(dt, atm, mach, Math.max(0, u), { fuelOk: fuelOk && !(env.fuelCut && env.fuelCut[ei]), bleedOk: env.bleedFor ? env.bleedFor(ei) : env.bleedOk !== false });
       const fT = [T, 0, 0];
       F = add(F, fT);
       M = add(M, cross(e.pos, fT));
@@ -167,7 +167,7 @@ export class FlightModel {
         // torque + p-factor: left-turning tendencies
         M = add(M, [-e.power * e.pfrac / Math.max(e.rpm * 0.1047, 50) * 0.5, 0, -0.04 * T * d.b * 0.5 * (1 + clamp(alpha * 5, 0, 1))]);
       }
-    }
+    });
     this.fuel = Math.max(0, this.fuel - ff * dt * (env.fuelFactor ?? 1));
     this.fuelFlow = ff;
 
