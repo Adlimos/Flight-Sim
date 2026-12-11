@@ -1,0 +1,60 @@
+# Waypoint
+
+A flight simulator that runs in the browser, on a real-world globe (satellite imagery and terrain),
+with real airports, weather, ATC, AI traffic, flight plans with autopilot, and an Airbus A320 with
+a cold-and-dark cockpit in Advanced mode.
+
+**Play:** https://adlimos.github.io/Flight-Sim/
+
+## Controls (Simple mode)
+
+| Key | Action |
+| --- | --- |
+| W / S or ↑ / ↓ | Nose down / up (joysticks and gamepads work too) |
+| A / D or ← / → | Roll left / right |
+| Q / E | Rudder |
+| Page Up / Page Down, or = / − | Thrust (F1 idle, F4 full) |
+| R (hold) | Reverse thrust |
+| F / Shift+F | Flaps down / up |
+| G | Landing gear |
+| B (hold) | Wheel brakes · P parking brake · Shift+B autobrake |
+| / | Speed brakes · Shift+/ arm ground spoilers |
+| Z / X | Autopilot / autothrottle |
+| Shift+N, Shift+V, Shift+A | Follow flight plan, managed climb/descent, arm approach |
+| M | Map and flight plan |
+| T | ATC radio (hold V to talk, where the browser supports it) |
+| C, 1–4 | Cameras |
+| Tab | Hide / show the A320 panels (Advanced mode) |
+| Ctrl+E | Start the engines |
+| K | Key help |
+
+Every key can be changed in Settings. In Advanced mode the A320 starts cold and dark: open
+**Start-up flow** in the cockpit for the steps, or press Ctrl+E to do them all at once.
+
+## Run it locally
+
+```bash
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173.
+
+## Deploying to GitHub Pages
+
+The workflow in `.github/workflows/pages.yml` builds the site and publishes it on every push.
+One-time setup in the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
+After that, each push redeploys within a couple of minutes (watch it under the **Actions** tab).
+
+## Your own 3D models
+
+Settings → **Your own 3D models** imports a `.glb` file for any aircraft; it is stored in your
+browser only. To ship models with the site for everyone, put `<aircraft-id>.glb` in
+`public/models/` and list it in `public/models/index.json`, for example
+`{ "a320": { "name": "a320.glb", "rot": 90 } }`. Free CC0 / CC-BY aircraft models can be found on
+Poly Pizza, Sketchfab (filter by downloadable + license) and Quaternius.
+
+## Data
+
+Imagery © Esri World Imagery; terrain from the AWS Terrain Tiles (Terrarium); 3D buildings
+© OpenStreetMap contributors via Overpass; airport and navaid data from OurAirports (public domain).
