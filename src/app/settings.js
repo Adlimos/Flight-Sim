@@ -3,7 +3,7 @@ import { PRESETS } from './weather.js';
 
 const KEY = 'flightsim.settings.v1';
 export const DEFAULTS = {
-  map: { imagery: 'esri', terrain: 'terrarium', ionToken: '', googleKey: '', quality: 'medium' },
+  map: { imagery: 'esri', terrain: 'terrarium', ionToken: '', googleKey: '', quality: 'medium', buildings: true, mapBase: 'dark' },
   flight: {
     aircraft: 'a320', airport: 'KSFO', spawn: 'stand', stand: 0, runway: '', mode: 'simple', coldDark: true,
     approachNm: 10, airAltFt: 8000, dest: '', cruiseAlt: 0, traffic: 'normal', atc: true, voice: true,

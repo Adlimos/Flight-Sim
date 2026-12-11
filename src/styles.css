@@ -404,3 +404,9 @@ output.volt { align-self: center; min-width: 3.6em; font-family: var(--cond); fo
 .ck-flow li.next { color: var(--ink); font-weight: 600; }
 .ck-flow button.link { background: none; border: 0; padding: 0 2px; color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; font-size: .84rem; }
 @media (max-width: 900px) { .ovh-grid { grid-template-columns: repeat(2, auto); } .cockpit { --du: calc((100vw - 120px) / 4); } .ck-hint { display: none; } }
+.map-bases { display: inline-flex; margin-left: 8px; border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; }
+.map-tools .map-bases button { min-width: 0; height: 32px; border: 0; border-radius: 0; border-left: 1px solid var(--edge); font-size: .95rem; }
+.map-tools .map-bases button:first-child { border-left: 0; }
+.map-tools .map-bases button[aria-checked="true"] { background: var(--ink); color: var(--panel-3); }
+.ck-flow { max-height: calc(100vh - 44vh - 140px); overflow-y: auto; }
+.ck-flow .ck-prog { margin: 0 0 6px; font-size: .82rem; color: var(--amber); }

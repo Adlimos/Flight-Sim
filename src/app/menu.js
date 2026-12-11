@@ -213,6 +213,7 @@ export class Menu {
       <label>Imagery <select class="imagery">${Object.entries(IMAGERY).map(([k, v]) => `<option value="${k}" ${m.imagery === k ? 'selected' : ''}>${v.name}${v.key ? ' (needs a key)' : ''}</option>`).join('')}</select></label>
       <label>Terrain <select class="terrain">${Object.entries(TERRAIN).map(([k, v]) => `<option value="${k}" ${m.terrain === k ? 'selected' : ''}>${v.name}${v.key ? ' (needs a key)' : ''}</option>`).join('')}</select></label>
       <label>Graphics <select class="quality">${['low', 'medium', 'high'].map(q => `<option value="${q}" ${m.quality === q ? 'selected' : ''}>${q[0].toUpperCase() + q.slice(1)}</option>`).join('')}</select></label>
+      <label class="check"><input type="checkbox" class="bld" ${m.buildings !== false ? 'checked' : ''}> Real 3D buildings from OpenStreetMap (streamed near the ground)</label>
       <label>Cesium ion token <input type="password" class="ion" value="${esc(m.ionToken)}" placeholder="For Bing imagery, world terrain or Google 3D via ion"></label>
       <label>Google Maps API key <input type="password" class="gkey" value="${esc(m.googleKey)}" placeholder="For Google Photorealistic 3D Tiles"></label>
       <p class="note">Keys stay in this browser. Get a free ion token at cesium.com/ion and a Google key with the Map Tiles API enabled at console.cloud.google.com.</p>
@@ -226,7 +227,7 @@ export class Menu {
       <div class="keys">${BINDINGS.map(g => `<div><h4>${g.group}</h4><dl>${g.items.map(([, label, keys]) => `<dt>${label}</dt><dd>${keys.slice(0, 2).map(k => `<kbd>${k.replace('Key', '').replace('Digit', '').replace('Arrow', '').replace('Numpad', 'Num ').replace('Equal', '=').replace('Minus', '−').replace('Slash', '/').replace('Period', '.').replace('Bracket', '').replace('Escape', 'Esc')}</kbd>`).join(' ')}</dd>`).join('')}</dl></div>`).join('')}
         <div><h4>Mouse and controller</h4><dl><dt>Look / orbit</dt><dd>Drag</dd><dt>Zoom</dt><dd>Wheel</dd><dt>Reset view</dt><dd>Double-click</dd><dt>Controller</dt><dd>Left stick flies, right stick rudder and throttle, triggers brake, A gear, X/Y flaps</dd></dl></div></div>`;
     const sel = c => p.querySelector(c);
-    sel('.apply').onclick = () => { m.imagery = sel('.imagery').value; m.terrain = sel('.terrain').value; m.quality = sel('.quality').value; m.ionToken = sel('.ion').value.trim(); m.googleKey = sel('.gkey').value.trim(); this.changed('map'); this.onMapSettings(); };
+    sel('.apply').onclick = () => { m.imagery = sel('.imagery').value; m.terrain = sel('.terrain').value; m.quality = sel('.quality').value; m.ionToken = sel('.ion').value.trim(); m.googleKey = sel('.gkey').value.trim(); m.buildings = sel('.bld').checked; this.changed('map'); this.onMapSettings(); };
     sel('.vol').oninput = e => { this.S.audio.volume = +e.target.value; this.changed('audio'); };
     p.querySelectorAll('[data-imp]').forEach(inp => inp.onchange = async () => {
       const file = inp.files[0]; if (!file) return;

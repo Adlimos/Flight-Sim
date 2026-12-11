@@ -22,6 +22,7 @@ import { Menu } from './app/menu.js';
 import { buildRoute } from './app/route.js';
 import { MapPanel } from './app/mapPanel.js';
 import { ATC } from './app/atc.js';
+import { OSMBuildings } from './world/osmBuildings.js';
 import { Traffic } from './app/traffic.js';
 import { A320Systems } from './a320/systems.js';
 import { Cockpit } from './a320/cockpit.js';
@@ -48,7 +49,7 @@ const wxVis = new WeatherVisuals(viewer, weather);
 let mode = 'menu';
 let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null;
 let preview = null, lastSpawn = null;
-window.app = { viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
+window.app = { viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), get buildings() { return buildings; }, applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
 
 // ------------------------------------------------------------------ time of day
 function applyTime(lonRad) {
@@ -64,6 +65,11 @@ const sunNow = (lat, lon) => sunElevation(Cesium.JulianDate.toDate(viewer.clock.
 // ------------------------------------------------------------------ ground
 const heightSampler = makeHeightSampler(viewer);
 const terrainH = (lat, lon) => heightSampler(lat, lon);
+// real buildings, kept clear of the airports (they have their own terminals)
+const buildings = new OSMBuildings(viewer, {
+  heightAt: (lat, lon) => heightSampler(lat, lon), enabled: S.map.buildings !== false,
+  avoid: (lat, lon) => { for (const v of airports.loaded.values()) { const a = v.apt; if (distance(lat, lon, a.lat, a.lon) < ([2600, 1500, 600][a.type] ?? 600)) return true; } return false; },
+});
 const visH = (lat, lon) => globe.getHeight(Cesium.Cartographic.fromRadians(lon, lat));
 let lastGround = { h: 0, gN: 0, gE: 0, mu: 1, grass: false };
 let prefetchT = 0;
@@ -115,7 +121,7 @@ const menu = new Menu($('#ui'), {
     if (mode === 'menu' && ['aircraft', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
   },
   onFly: arg => { if (arg === 'resume') resume(); else startFlight(); },
-  onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); setLoading(''); },
+  onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); buildings.clear(); buildings.setEnabled(S.map.buildings !== false); setLoading(''); },
 });
 
 function previewSpot() {
@@ -319,6 +325,7 @@ scene.preUpdate.addEventListener(() => {
   airports.update(fm.lat, fm.lon, now, viewer.camera.positionWC, sun);
   const c = rig.carto || Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);
   wxVis.update(sim.paused ? 0 : dt, c.latitude, c.longitude, c.height - sim.geoid, fm.groundH, sun, inside);
+  buildings.update(dt, c.latitude, c.longitude, c.height - sim.geoid - (fm.groundH || 0));
   const simDt = sim.paused ? 0 : dt * sim.rate;
   traffic?.update(simDt, now);
   atc?.update(simDt);

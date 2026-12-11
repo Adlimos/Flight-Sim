@@ -213,7 +213,7 @@ export class WeatherVisuals {
       if (!this.cells.has(k)) { this.cells.set(k, this.makeCell(ci + i, cj + j)); this.dirty = true; }
     }
     for (const [k, list] of this.cells) if (!want.has(k)) { for (const cl of list) this.clouds.remove(cl); this.cells.delete(k); }
-    const br = 0.18 + 0.82 * day, storm = c.precip === 'storm' ? 0.6 : c.clouds.some(l => l.cover === 'ovc') ? 0.85 : 1;
+    const br = Math.min(1, 0.2 + 0.95 * day), storm = c.precip === 'storm' ? 0.6 : c.clouds.some(l => l.cover === 'ovc') ? 0.85 : 1;
     if (Math.abs((this.lastBr ?? -1) - br * storm) > 0.02 || this.dirty) {
       this.lastBr = br * storm; this.dirty = false;
       for (const list of this.cells.values()) for (const cl of list) { const v = br * storm * cl._shade; cl.color = new Cesium.Color(v, v, Math.min(1, v * 1.03), cl.color.alpha); }
@@ -243,7 +243,7 @@ export class WeatherVisuals {
             image: this.puff, width: size, height: size * (flat ? 0.55 : 0.8), sizeInMeters: true,
             color: new Cesium.Color(1, 1, 1, flat ? 0.85 : 0.9),
           });
-          b._shade = 0.78 + 0.22 * hFrac; // darker bases, bright tops
+          b._shade = 0.9 + 0.1 * hFrac; // darker bases, bright tops
           out.push(b);
         }
       }
@@ -265,12 +265,12 @@ function puffSprite() {
   for (let k = 0; k < 14; k++) {
     const x = 64 + (R() - 0.5) * 50, y = 64 + (R() - 0.5) * 34, r = 22 + R() * 26;
     const gr = g.createRadialGradient(x, y, 0, x, y, r);
-    gr.addColorStop(0, 'rgba(255,255,255,0.55)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.25)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
+    gr.addColorStop(0, 'rgba(255,255,255,0.7)'); gr.addColorStop(0.6, 'rgba(255,255,255,0.32)'); gr.addColorStop(1, 'rgba(255,255,255,0)');
     g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
   }
   // shade the lower half slightly
   const sh = g.createLinearGradient(0, 30, 0, 110);
-  sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(70,80,95,0.35)');
+  sh.addColorStop(0, 'rgba(0,0,0,0)'); sh.addColorStop(1, 'rgba(90,100,115,0.22)');
   g.globalCompositeOperation = 'source-atop'; g.fillStyle = sh; g.fillRect(0, 0, 128, 128);
   return c;
 }

@@ -73,7 +73,7 @@ export class Cockpit {
         </div>
         <div class="ck-page" data-page="pedestal">
           <div class="ped">
-            <section class="ped-thr"><h3>Thrust levers</h3><div class="thr-track"><div class="thr-handle"></div>${[['TOGA', 1], ['FLX', 0.9], ['CL', 0.82], ['IDLE', 0]].map(([l, v]) => `<button data-thr="${v}" style="--y:${(1 - v) * 100}%">${l}</button>`).join('')}</div><p class="ped-note">Keys: = and − move the levers, R holds reverse</p></section>
+            <section class="ped-thr"><h3>Thrust levers</h3><div class="thr-track"><div class="thr-handle"></div>${[['TOGA', 1], ['FLX', 0.9], ['CL', 0.78], ['IDLE', 0]].map(([l, v]) => `<button data-thr="${v}" style="--y:${(1 - v) * 100}%">${l}</button>`).join('')}</div><p class="ped-note">Keys: = and − move the levers, R holds reverse</p></section>
             <section class="ped-eng"><h3>Engines</h3>
               <div class="masters">${[1, 2].map(i => `<button class="master" data-sw="master${i}" aria-label="Engine ${i} master"><span class="pb-name">ENG ${i}</span><span class="lever"></span><span class="mlab">ON</span><span class="mlab off">OFF</span><i class="fault">FAULT</i></button>`).join('')}</div>
               ${SEL('engMode', 'MODE', [['CRANK', 'CRANK'], ['NORM', 'NORM'], ['IGN', 'IGN / START']])}
@@ -213,7 +213,8 @@ export class Cockpit {
     if (this.flowOpen) {
       const steps = sys.flow();
       const next = steps.findIndex(s => !s[1]);
-      const html = steps.map(([t, done, panel], i) => `<li class="${done ? 'done' : i === next ? 'next' : ''}">${esc(t)}${i === next ? ` <button class="link" data-tab="${panel}">${panel === 'overhead' ? 'Overhead' : 'Pedestal'}</button>` : ''}</li>`).join('');
+      const nDone = steps.filter(s => s[1]).length;
+      const html = `<p class="ck-prog">${nDone === steps.length ? 'Ready to taxi. Everything is set up.' : `${nDone} of ${steps.length} done`}</p>` + steps.map(([t, done, panel], i) => (next < 0 || i < next - 1 || i > next + 2) ? '' : `<li value="${i + 1}" class="${done ? 'done' : i === next ? 'next' : ''}">${esc(t)}${i === next ? ` <button class="link" data-tab="${panel}">${panel === 'overhead' ? 'Overhead' : 'Pedestal'}</button>` : ''}</li>`).join('');
       const ol = this.el.querySelector('.ck-flow ol');
       if (ol.dataset.h !== html) { ol.innerHTML = html; ol.dataset.h = html; }
     }
