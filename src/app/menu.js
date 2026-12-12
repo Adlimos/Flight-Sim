@@ -5,6 +5,7 @@ import { PRESETS, COVER } from './weather.js';
 import { IMAGERY, TERRAIN } from '../world/globe.js';
 import { BINDINGS } from './input.js';
 import { DEG, FT, NM, distance } from '../sim/math.js';
+const STAND_KIND = { B: 'light aircraft', C: 'narrow-body', E: 'wide-body', F: 'A380 size' };
 import { suggestCruise } from './route.js';
 import { customModelInfo, importCustomModel, removeCustomModel } from '../models/customModels.js';
 
@@ -129,7 +130,7 @@ export class Menu {
       <div class="spawn-opts"></div></div>`;
     const opts = el.querySelector('.spawn-opts');
     const draw = () => {
-      if (f.spawn === 'stand') opts.innerHTML = L.stands.length ? `<label>Parking <select class="stand">${L.stands.map((s, i) => `<option value="${i}" ${i === +f.stand ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}</select></label>` : '<p>This airport has no parking stands. You will start at the runway hold.</p>';
+      if (f.spawn === 'stand') opts.innerHTML = L.stands.length ? `<label>Parking <select class="stand">${L.stands.map((s, i) => { const fits = byId(f.aircraft).b <= (s.maxSpan ?? 36) + 0.01; return `<option value="${i}" ${i === +f.stand ? 'selected' : ''}>${esc(s.name)} · ${STAND_KIND[s.cls] || 'stand'}${fits ? '' : ' (too small)'}</option>`; }).join('')}</select></label>` : '<p>This airport has no parking stands. You will start at the runway hold.</p>';
       else if (f.spawn === 'runway' || f.spawn === 'approach') opts.innerHTML = `<label>Runway <select class="rw"><option value="">Into the wind</option>${rwList}</select></label>${f.spawn === 'approach' ? `<label>Distance <input type="range" min="3" max="25" step="1" value="${f.approachNm}" class="nm"><output>${f.approachNm} nm</output></label>` : ''}`;
       else opts.innerHTML = `<label>Altitude <input type="range" min="1500" max="${byId(f.aircraft).speeds.ceiling}" step="500" value="${f.airAltFt}" class="alt"><output>${f.airAltFt.toLocaleString()} ft</output></label>`;
       opts.querySelector('.stand')?.addEventListener('change', e => { f.stand = +e.target.value; this.changed('stand'); });

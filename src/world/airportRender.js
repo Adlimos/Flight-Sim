@@ -3,6 +3,8 @@
 // flashers, PAPI that responds to your glide path, taxiway edge lights).
 import * as Cesium from 'cesium';
 import { buildLayout, rectCorners } from './airportLayout.js';
+import { glbBasePath } from '../models/glb.js';
+import { buildAirportGLB } from './airportModels.js';
 import { DEG, FT, distance, rng } from '../sim/math.js';
 
 const C = Cesium.Color;
@@ -95,8 +97,8 @@ function facadeTexture(kind) {
 }
 
 export class AirportRenderer {
-  constructor(viewer, db) {
-    this.viewer = viewer; this.db = db; this.scene = viewer.scene;
+  constructor(viewer, db, { heightAt } = {}) {
+    this.viewer = viewer; this.db = db; this.scene = viewer.scene; this.heightAt = heightAt;
     this.loaded = new Map();   // ident -> { ds, lights, layout }
     this.layouts = new Map();
     this.radius = 32000;
@@ -177,44 +179,18 @@ export class AirportRenderer {
         E.add({ corridor: { positions: pos([[c0[0] - u[0] * w, c0[1] - u[1] * w], [c0[0] + u[0] * w, c0[1] + u[1] * w]]), width: 0.35, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
       }
     }
+    // stand markings: lead-in line to the nose stop bar, red safety lines between stands
+    const red = C.fromCssColorString('#c8372d');
     for (const s of L.stands) {
-      E.add({ corridor: { positions: pos([s.lead, s.p]), width: 0.4, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
+      const stop = s.stop || s.p, f = [Math.sin(s.hdg), Math.cos(s.hdg)], l = [-f[1], f[0]];
+      const P = (fw, lat) => [stop[0] + f[0] * fw + l[0] * lat, stop[1] + f[1] * fw + l[1] * lat];
+      const depth = Math.hypot(s.lead[0] - stop[0], s.lead[1] - stop[1]);
+      E.add({ corridor: { positions: pos([s.lead, P(-depth * 0.55, 0), stop]), width: 0.45, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
+      E.add({ corridor: { positions: pos([P(0, -3), P(0, 3)]), width: 0.9, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
+      if (L.size < 2) for (const side of [-1, 1]) E.add({ corridor: { positions: pos([P(1, side * s.width / 2), P(-Math.min(depth * 0.7, 80), side * s.width / 2)]), width: 0.3, material: red, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
     }
-    // buildings
-    const rot = (u) => Math.atan2(u[0], u[1]);
-    for (const b of L.buildings) {
-      const [la, lo] = P.toGeo(...b.c);
-      const hdg = rot(b.u) - Math.PI / 2;
-      const orient = Cesium.Transforms.headingPitchRollQuaternion(Cesium.Cartesian3.fromRadians(lo, la), new Cesium.HeadingPitchRoll(hdg, 0, 0));
-      const at = (h) => Cesium.Cartesian3.fromRadians(lo, la, h);
-      const rel = Cesium.HeightReference.RELATIVE_TO_GROUND;
-      if (b.kind === 'tower') {
-        E.add({ position: at(b.h * 0.42), cylinder: { length: b.h * 0.84, topRadius: 3.2, bottomRadius: 4.5, material: COL.concrete, heightReference: rel } });
-        E.add({ position: at(b.h * 0.89), cylinder: { length: b.h * 0.1, topRadius: 7.5, bottomRadius: 5.5, material: COL.glass.withAlpha(0.95), heightReference: rel } });
-        E.add({ position: at(b.h * 0.96), cylinder: { length: b.h * 0.04, topRadius: 4, bottomRadius: 8, material: C.fromCssColorString('#d9d9d4'), heightReference: rel } });
-        E.add({ position: at(b.h + 6), cylinder: { length: 12, topRadius: 0.2, bottomRadius: 0.4, material: C.RED, heightReference: rel } });
-      } else if (b.kind === 'tank') {
-        E.add({ position: at(b.h / 2), cylinder: { length: b.h, topRadius: b.l / 2, bottomRadius: b.l / 2, material: COL.tank, heightReference: rel } });
-      } else {
-        const img = this.texCache[b.kind] || this.texCache.garage;
-        E.add({ position: at(b.h / 2), orientation: orient, box: { dimensions: new Cesium.Cartesian3(b.l, b.w, b.h), material: new Cesium.ImageMaterialProperty({ image: img, repeat: new Cesium.Cartesian2(Math.max(1, Math.round(b.l / 40)), 1) }), heightReference: rel } });
-        if (b.kind === 'terminal') E.add({ position: at(b.h + 0.6), orientation: orient, box: { dimensions: new Cesium.Cartesian3(b.l + 6, b.w + 6, 1.2), material: C.fromCssColorString('#d6d6d2'), heightReference: rel } });
-      }
-    }
-    // jet bridges
-    if (L.size < 2) {
-      const term = L.buildings.find(b => b.kind === 'terminal');
-      if (term) for (const s of L.stands) {
-        const n = [Math.sin(s.hdg), Math.cos(s.hdg)];
-        const tEdge = [s.p[0] + n[0] * (L.size === 0 ? 40 : 30), s.p[1] + n[1] * (L.size === 0 ? 40 : 30)];
-        const a = [s.p[0] + n[0] * 14 - n[1] * 4, s.p[1] + n[1] * 14 + n[0] * 4];
-        const mid = [(a[0] + tEdge[0]) / 2, (a[1] + tEdge[1]) / 2];
-        const lenB = Math.hypot(tEdge[0] - a[0], tEdge[1] - a[1]);
-        const [la, lo] = P.toGeo(...mid);
-        const hdgB = Math.atan2(tEdge[0] - a[0], tEdge[1] - a[1]) - Math.PI / 2;
-        E.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 5), orientation: Cesium.Transforms.headingPitchRollQuaternion(Cesium.Cartesian3.fromRadians(lo, la), new Cesium.HeadingPitchRoll(hdgB, 0, 0)), box: { dimensions: new Cesium.Cartesian3(lenB, 3.2, 3), material: C.fromCssColorString('#c9ccd0'), heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND } });
-      }
-    }
+    // buildings and jet bridges: one generated model per airport
+    this.loadModels(rec);
     // paint goes on top of the entity ground geometry: add once those are ready
     const addPaint = () => {
       for (const inst of rec.paint || []) {
@@ -224,6 +200,33 @@ export class AirportRenderer {
     };
     setTimeout(addPaint, 400);
     this.buildLights(rec);
+  }
+
+  async loadModels(rec) {
+    const L = rec.layout, P = L.P, apt = rec.apt;
+    try {
+      // ground heights: wait (a few seconds at most) for the terrain under the airport
+      const hAt = (x, y) => { const [la, lo] = P.toGeo(x, y); return this.heightAt?.(la, lo); };
+      let h0;
+      for (let i = 0; i < 40 && (h0 = hAt(0, 0)) === undefined && this.heightAt; i++) await new Promise(r => setTimeout(r, 150));
+      if (rec.dead) return;
+      const R = 6371000;
+      const groundAt = (x, y) => {
+        if (h0 === undefined) return 0;
+        // lowest point of a small footprint, and the drop of the earth's curve away from the origin
+        let h = Infinity;
+        for (const [dx, dy] of [[0, 0], [8, 0], [-8, 0], [0, 8], [0, -8]]) { const v = hAt(x + dx, y + dy); if (v !== undefined) h = Math.min(h, v); }
+        return (isFinite(h) ? h - h0 : 0) - (x * x + y * y) / (2 * R) - 0.15;
+      };
+      const glb = await buildAirportGLB(L, groundAt);
+      if (rec.dead) return;
+      const origin = Cesium.Cartesian3.fromRadians(apt.lon, apt.lat, h0 ?? 0);
+      const opts = { gltf: glb, basePath: glbBasePath(glb), upAxis: Cesium.Axis.Z, forwardAxis: Cesium.Axis.X, modelMatrix: Cesium.Transforms.eastNorthUpToFixedFrame(origin), allowPicking: false, shadows: Cesium.ShadowMode.DISABLED };
+      if (h0 === undefined) Object.assign(opts, { heightReference: Cesium.HeightReference.CLAMP_TO_GROUND, scene: this.scene });
+      const model = await Cesium.Model.fromGltfAsync(opts);
+      if (rec.dead) { model.destroy(); return; }
+      rec.model = this.scene.primitives.add(model);
+    } catch (e) { console.warn('airport buildings', apt.ident, e); }
   }
 
   buildLights(rec) {
@@ -319,6 +322,8 @@ export class AirportRenderer {
     this.viewer.dataSources.remove(r.ds, true);
     for (const p of r.prims || []) this.scene.groundPrimitives.remove(p);
     this.scene.primitives.remove(r.lights);
+    r.dead = true;
+    if (r.model) this.scene.primitives.remove(r.model);
     this.loaded.delete(id);
   }
   // is a local point on a paved surface (runway / taxiway / apron)?

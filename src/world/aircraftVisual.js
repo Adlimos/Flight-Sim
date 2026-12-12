@@ -3,6 +3,8 @@ import * as Cesium from 'cesium';
 import { buildAircraftModel } from '../models/aircraftModel.js';
 import { loadCustomModel, customTransform, customModelInfo } from '../models/customModels.js';
 import { qrot } from '../sim/math.js';
+import { buildTugGLB } from './airportModels.js';
+import { glbBasePath } from '../models/glb.js';
 
 const modelCache = new Map();
 export function getModelData(spec, opts = {}) {
@@ -53,7 +55,7 @@ export class AircraftVisual {
     const data = await getModelData(this.spec, this.opts);
     this.data = data;
     this.model = await Cesium.Model.fromGltfAsync({
-      gltf: data.glb, upAxis: data.custom ? Cesium.Axis.Y : Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
+      gltf: data.glb, basePath: glbBasePath(data.glb), upAxis: data.custom ? Cesium.Axis.Y : Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
       minimumPixelSize: this.opts.minimumPixelSize ?? 0, maximumScale: 20000,
       shadows: this.opts.shadows ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.DISABLED,
       allowPicking: false, releaseGltfJson: false,
@@ -63,11 +65,26 @@ export class AircraftVisual {
     this.model.readyEvent.addEventListener(() => { this.ready = true; this.nodes = {}; for (const n of data.nodeNames) this.nodes[n] = this.model.getNode(n); });
   }
   setShow(v) { if (this.model) this.model.show = v; }
+  // pushback tug, built on first use and carried in the aircraft's frame
+  async setTug(on) {
+    this.tugOn = on;
+    if (!on || this.tug || this.tugLoading) { if (this.tug) this.tug.show = on; return; }
+    this.tugLoading = true;
+    const s = this.spec, legs = s.gear.legs, steer = legs.find(l => l.steer && l.x > 0) || legs.reduce((a, l) => l.x > a.x ? l : a, legs[0]);
+    const zc = Math.max(...legs.map(l => l.z + (l.r ?? s.gear.wheelR ?? 0.5))) - 0.45 * (s.gear.stroke || 0);
+    const glb = await buildTugGLB(steer.x, -zc, s.L < 16);
+    const m = await Cesium.Model.fromGltfAsync({ gltf: glb, basePath: glbBasePath(glb), upAxis: Cesium.Axis.Z, forwardAxis: Cesium.Axis.X, allowPicking: false });
+    if (this.destroyed) { m.destroy(); return; }
+    this.scene.primitives.add(m); this.tug = m; m.show = this.tugOn;
+    if (this.lastMM) m.modelMatrix = this.lastMM;
+  }
   // state: { lat, lon, alt, q, surf:{up,ur,uy}, flapFrac, gearPos, spoiler, props:[{angle,rpm}], droop }
   update(st, dt) {
     if (!this.model) return;
     this.t += dt;
     const mm = modelMatrix(st.lat, st.lon, st.alt, st.q, scratchM);
+    if (this.tug) { this.tug.modelMatrix = Cesium.Matrix4.clone(mm, this.tug.modelMatrix); }
+    this.lastMM = Cesium.Matrix4.clone(mm, this.lastMM);
     this.model.modelMatrix = this.data?.custom ? Cesium.Matrix4.multiply(mm, this.data.custom, new Cesium.Matrix4()) : Cesium.Matrix4.clone(mm, this.model.modelMatrix);
     if (!this.ready) return;
     const n = this.nodes, mv = this.data.movers;
@@ -149,5 +166,5 @@ export class AircraftVisual {
     if (n.strobe) { const s = this.t % 1.4; n.strobe.show = L.strobe && (s < 0.05 || (s > 0.15 && s < 0.2)); }
     if (n.landing) n.landing.show = !!L.landing;
   }
-  destroy() { this.destroyed = true; if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } }
+  destroy() { this.destroyed = true; if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
 }

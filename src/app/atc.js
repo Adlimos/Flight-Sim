@@ -3,7 +3,7 @@
 // Covers clearance, pushback, taxi (route drawn on the ground), takeoff, departure, centre,
 // approach, landing and taxi-in, plus ATIS, and reacts to runway incursions and altitude busts.
 import * as Cesium from 'cesium';
-import { findPath } from '../world/airportLayout.js';
+import { findPath, standFits, standPose } from '../world/airportLayout.js';
 import { DEG, FT, KT, NM, clamp, distance, bearing, wrapPi, rng } from '../sim/math.js';
 import { metarOf } from './menu.js';
 
@@ -185,12 +185,30 @@ export class ATC {
   }
   reqPush() {
     this.pilot(`${this.unitName()}, ${this.spoken}, at the gate, request pushback.`);
+    // face the departure runway's end of the airport after the push
+    const tail = this.pushTail();
     setTimeout(() => {
-      this.atc(`${this.short}, pushback approved.`, `${this.cs}, pushback approved.`);
+      this.atc(`${this.short}, pushback approved, tail ${tail === 'left' ? 'left' : 'right'}.`, `${this.cs}, pushback approved, tail ${tail}.`);
       this.phase = 'pushback';
-      this.sim.pushback?.(Math.max(30, this.sim.spec.L * 1.2), this.R() < 0.5 ? 1 : -1);
+      this.sim.pushback?.({ tail });
       this.onMsg('Pushing back. Release the parking brake (P) if it is set.');
     }, 1800);
+  }
+  // tail left turns the nose right: pick the side that points the nose toward the runway's holding point
+  pushTail() {
+    try {
+      const L = this.airports.layout(this.apt), rwy = this.activeRwy(this.apt);
+      const rw = rwy && L.runways.find(x => x.idents.includes(rwy.ident));
+      const f0 = rw && rw.idents[0] === rwy.ident ? 0 : 1;
+      const hold = rw && L.graph.nodes.filter(n => n.hold && n.rw === rw.i).sort((x, y) => Math.abs(x.f - f0) - Math.abs(y.f - f0))[0];
+      if (hold) {
+        const here = this.local(), h = this.fm.heading;
+        const d = [hold.p[0] - here[0], hold.p[1] - here[1]];
+        // right of the current heading -> nose should end pointing right -> tail left
+        return d[0] * Math.cos(h) - d[1] * Math.sin(h) > 0 ? 'left' : 'right';
+      }
+    } catch {}
+    return this.R() < 0.5 ? 'left' : 'right';
   }
   reqTaxi(other = false) {
     const L = this.airports.layout(this.apt), G = L.graph;
@@ -315,7 +333,8 @@ export class ATC {
     if (this.unit !== 'GND') this.handoff('GND', apt, true);
     const L = this.airports.layout(apt), G = L.graph;
     const taken = new Set((this.traffic?.list_ || []).filter(a => a.stand).map(a => a.stand));
-    const stand = L.stands.filter(s => !taken.has(s) && !s.taken).sort(() => this.R() - 0.5)[0] || L.stands[0];
+    const free = L.stands.filter(s => !taken.has(s) && !s.taken);
+    const stand = free.filter(s => standFits(s, this.sim.spec)).sort(() => this.R() - 0.5)[0] || free.sort((a, b) => b.maxSpan - a.maxSpan)[0] || L.stands[0];
     const here = this.nearestNode(G, L.P.toLocal(this.fm.lat, this.fm.lon), true);
     const path = stand && here != null && findPath(G, here, stand.node, false);
     this.pilot(`${this.unitName()}, ${this.spoken}, clear of the runway, request taxi to the gate.`);
@@ -324,7 +343,7 @@ export class ATC {
       if (!path) { this.atc(`${this.short}, taxi to parking at your discretion.`, `${this.cs}, taxi to parking at your discretion.`); this.phase = 'taxi-in'; return; }
       if (stand) stand.taken = 'player';
       this.atc(`${this.short}, taxi to stand ${stand.name.split('').map(c => /[A-Z]/.test(c) ? NATO[c.charCodeAt(0) - 65] : DIG[+c]).join(' ')} via ${path.names.join(', ') || 'the apron'}.`, `${this.cs}, taxi to stand ${stand.name} via ${path.names.join(' ') || 'the apron'}. Follow the magenta line.`);
-      this.drawRoute(path.ids.map(id => G.nodes[id].p), L);
+      this.drawRoute([...path.ids.slice(0, -1).map(id => G.nodes[id].p), standPose(stand, this.sim.spec).p], L);
       this.phase = 'taxi-in';
     }, 1600);
   }

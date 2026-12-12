@@ -9,6 +9,7 @@ const sub = (a, b) => [a[0] - b[0], a[1] - b[1]];
 const mul = (a, s) => [a[0] * s, a[1] * s];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
 const len = a => Math.hypot(a[0], a[1]);
+const clampA = (v, h) => Math.max(-h, Math.min(h, v));
 
 export function makeProjection(lat0, lon0) {
   const k = R_EARTH, c = Math.cos(lat0);
@@ -36,6 +37,100 @@ function rectsOverlap(a, b, margin = 0) {
   return true;
 }
 export const rectCorners = r => [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([s, t]) => add(add(r.c, mul(r.u, s * r.hl)), mul(r.n, t * r.hw)));
+
+// Stand sizes: wingspan limit, stand width, and how far behind the nose a typical aircraft's
+// reference point is (used for the taxi graph node; parking itself goes by the real nose).
+// The jet bridge cab waits beside the forward door: door distance aft of the nose, fuselage
+// half width of the largest aircraft the stand takes, and the door sill height.
+export const STAND = {
+  B: { span: 30, width: 34, ref: 9, bridge: null },
+  C: { span: 36, width: 44, ref: 17, bridge: { door: 5.5, half: 2.0, sill: 3.3 } },
+  E: { span: 65, width: 72, ref: 31, bridge: { door: 8, half: 3.3, sill: 4.9 } },
+  F: { span: 80, width: 86, ref: 33, bridge: { door: 9.5, half: 3.6, sill: 5.1 } },
+};
+// Space an aircraft takes up: (x forward, y right) in body metres -> [bottom, top] height
+// above the ground, or null where it has nothing. Fuselage, and the wing at its real height.
+export function bodyOccupancy(spec) {
+  const f = spec.model.fus, W = spec.model.wing;
+  const gz = Math.max(...spec.gear.legs.map(l => l.z)) + (spec.gear.wheelR || 0.4);
+  const semi = spec.b / 2, tsw = Math.tan((W.sweep || 0) * DEG), dih = Math.tan((W.dihedral || 0) * DEG);
+  return (x, y) => {
+    const ay = Math.abs(y);
+    if (x <= f.nose + 0.3 && x >= f.tail - 0.3 && ay <= f.dia / 2 + 0.3) return [0, 99];
+    if (ay <= semi + 0.5) {
+      const le = W.x - tsw * ay, c = W.root + (W.tip - W.root) * Math.min(1, ay / semi);
+      if (x <= le + 0.8 && x >= le - c - 0.8) {
+        const z = gz - W.z + dih * ay;
+        return [z - 1.0, z + 0.8 + (W.winglet && ay > semi - 3 ? 2.6 : 0)];
+      }
+    }
+    return null;
+  };
+}
+// a jet bridge as boxes: { c, u, hl, hw, z: [bottom, top] }
+export function bridgeParts(b) {
+  const seg = (a, c, w) => { const d = sub(c, a), L = len(d); return rect(mul(add(a, c), 0.5), mul(d, 1 / L), L / 2, w / 2); };
+  const fixed = seg(b.face, b.rot, 3.2), tele = seg(b.rot, b.cab, 3.2), cab = rect(b.cab, b.f, 1.9, 1.7);
+  fixed.z = [b.floor - 0.5, b.floor + 3.2]; tele.z = [Math.min(b.floor, b.sill) - 0.6, Math.max(b.floor, b.sill) + 3.2]; cab.z = [b.sill - 0.7, b.sill + 3];
+  const rot = rect(b.rot, b.f, 2.4, 2.4), leg = rect(b.leg, b.f, 1.5, 2.2);
+  rot.z = [0, b.floor + 3.4]; leg.z = [0, b.floor];
+  return [fixed, tele, cab, rot, leg];
+}
+// does an aircraft at pose {p, hdg} touch any of the boxes?
+export function poseHits(spec, pose, boxes, occ = bodyOccupancy(spec)) {
+  const f = [Math.sin(pose.hdg), Math.cos(pose.hdg)], r = [f[1], -f[0]];
+  const reach = Math.max(spec.L, spec.b) * 0.75 + 2;
+  for (const b of boxes) {
+    // nearest point of the box to the aircraft: skip boxes out of reach
+    const d0 = sub(pose.p, b.c), cu = clampA(dot(d0, b.u), b.hl), cn = clampA(dot(d0, b.n), b.hw);
+    if (len(sub(d0, add(mul(b.u, cu), mul(b.n, cn)))) > reach) continue;
+    // sample only the part of the box within reach, every 0.5 m
+    const u0 = Math.max(-b.hl, dot(d0, b.u) - reach), u1 = Math.min(b.hl, dot(d0, b.u) + reach);
+    const n0 = Math.max(-b.hw, dot(d0, b.n) - reach), n1 = Math.min(b.hw, dot(d0, b.n) + reach);
+    const nu = Math.max(2, Math.ceil((u1 - u0) / 0.5)), nn = Math.max(2, Math.ceil((n1 - n0) / 0.5));
+    for (let i = 0; i <= nu; i++) for (let j = 0; j <= nn; j++) {
+      const q = add(b.c, add(mul(b.u, u0 + (u1 - u0) * i / nu), mul(b.n, n0 + (n1 - n0) * j / nn)));
+      const d = sub(q, pose.p), z = occ(dot(d, f), dot(d, r));
+      if (z && z[0] < b.z[1] && b.z[0] < z[1]) return true;
+    }
+  }
+  return false;
+}
+// where an aircraft stops on a stand: its nose on the stop line, or further back if its wing
+// would reach the jet bridge (high-wing props, small jets)
+export function standPose(st, spec) {
+  st._pose ??= new Map();
+  const key = spec?.id ?? '';
+  if (st._pose.has(key)) return st._pose.get(key);
+  const nose = spec?.model?.fus?.nose ?? STAND[st.cls || 'C'].ref;
+  const d = [Math.sin(st.hdg), Math.cos(st.hdg)];
+  const stop = st.stop || st.p;
+  let pose = { p: [stop[0] - d[0] * nose, stop[1] - d[1] * nose], hdg: st.hdg, setback: 0 };
+  if (st.bridge && spec?.model) {
+    const parts = bridgeParts(st.bridge), occ = bodyOccupancy(spec);
+    for (let back = 0; back <= 40; back += 0.5) {
+      const p = { p: [stop[0] - d[0] * (nose + back), stop[1] - d[1] * (nose + back)], hdg: st.hdg, setback: back };
+      if (!poseHits(spec, p, parts, occ)) { pose = p; break; }
+    }
+  }
+  st._pose.set(key, pose);
+  return pose;
+}
+export const standFits = (st, spec) => spec.b <= (st.maxSpan ?? 36) + 0.01;
+// the stand to use for an aircraft: the chosen one if it fits, else the nearest one that does,
+// else the widest one on the airport
+export function fitStand(L, spec, want = 0) {
+  const S = L.stands; if (!S.length) return null;
+  const w = S[Math.max(0, Math.min(S.length - 1, want | 0))];
+  if (standFits(w, spec)) return w;
+  const ok = S.filter(s => standFits(s, spec));
+  if (ok.length) return ok.sort((a, b) => Math.abs(a.off - w.off) - Math.abs(b.off - w.off))[0];
+  return S.slice().sort((a, b) => b.maxSpan - a.maxSpan || Math.abs(a.off - w.off) - Math.abs(b.off - w.off))[0];
+}
+// stands whose space a parked aircraft of this span would overlap
+export function standsOverlapping(L, st, span) {
+  return L.stands.filter(o => o !== st && Math.abs(o.off - st.off) < span / 2 + o.width / 2 - 1);
+}
 
 export function buildLayout(apt) {
   const P = makeProjection(apt.lat, apt.lon);
@@ -148,19 +243,28 @@ export function buildLayout(apt) {
   for (let i = 0; i < along.length - 1; i++) edge(along[i].nTw, along[i + 1].nTw, 'A');
   edge(laneNodes[0], laneNodes[1], 'APRON'); edge(laneNodes[1], laneNodes[2], 'APRON');
 
-  const spacing = size === 0 ? 62 : size === 1 ? 45 : 22;
-  const nStands = Math.max(2, Math.floor((ap.hl * 2 - 40) / spacing));
+  // Stands sized by wingspan (ICAO code letters). The nose stop line sits 9 m short of the
+  // terminal face, so any aircraft parked by its nose clears the building and the jet bridge.
   const farEdge = add(ap.c, mul(prim.n, S * ap.hw));
-  const standDepth = size === 0 ? 48 : size === 1 ? 36 : 14;
-  for (let k = 0; k < nStands; k++) {
-    const off = -ap.hl + 20 + spacing / 2 + k * ((ap.hl * 2 - 40 - spacing) / Math.max(1, nStands - 1));
-    const sp = add(add(farEdge, mul(prim.u, off)), mul(prim.n, -S * standDepth));
+  const toTerm = mul(prim.n, S);
+  const hdgTerm = Math.atan2(toTerm[0], toTerm[1]); // nose toward the terminal
+  const pattern = size === 0 ? 'ECCFCCECCCEC' : size === 1 ? 'CCECCC' : 'B';
+  const stopBack = size === 2 ? 6 : 1; // nose stop line, metres back from the apron's far edge
+  let cur = -ap.hl + 15, k = 0;
+  for (;;) {
+    const cls = pattern[k % pattern.length];
+    const w = STAND[cls].width;
+    if (cur + w > ap.hl - 15) break;
+    const off = cur + w / 2;
+    cur += w;
+    const stop = add(add(farEdge, mul(prim.u, off)), mul(toTerm, -stopBack));
+    const sp = add(stop, mul(toTerm, -STAND[cls].ref));
     const lp = add(laneA, mul(prim.u, off + ap.hl - 20));
-    const hdg = Math.atan2(prim.n[0] * S, prim.n[1] * S); // nose toward the terminal
     const name = (size === 2 ? 'P' : (best.t < 0.5 ? 'A' : 'B')) + (k + 1);
     const ns = node(sp, { stand: true, name }), nl = node(lp, { lane: true });
     edge(ns, nl, 'STAND');
-    L.stands.push({ p: sp, hdg, name, lead: lp, node: ns, big: size === 0 && k % 3 === 0 });
+    L.stands.push({ p: sp, stop, hdg: hdgTerm, name, lead: lp, node: ns, cls, maxSpan: STAND[cls].span, width: w, off, big: cls === 'E' || cls === 'F' });
+    k++;
   }
   // chain lane nodes in order along the lane
   const lane = G.nodes.filter(n => n.lane).sort((x, y) => dot(x.p, prim.u) - dot(y.p, prim.u));
@@ -221,6 +325,23 @@ export function buildLayout(apt) {
     // hangar apron
     const ar = rect(add(c, mul(prim.n, -S * (hl * 0.4 + 25))), prim.u, hl / 2 + 10, 25);
     if (!blocked(ar)) L.aprons.push({ rect: ar, kind: 'apron' });
+  }
+  // jet bridges: fixed tunnel from the terminal to a rotunda, then a telescopic tunnel to the
+  // cab waiting beside the forward left door (clear of the widest fuselage the stand takes)
+  L.bridges = [];
+  const term = L.buildings.find(b => b.kind === 'terminal' && b.c === termC);
+  if (term && size < 2) for (const st of L.stands) {
+    const B = STAND[st.cls].bridge; if (!B) continue;
+    const f = [Math.sin(st.hdg), Math.cos(st.hdg)], l = [-f[1], f[0]];
+    const at = (fw, lat) => add(add(st.stop, mul(f, fw)), mul(l, lat));
+    const cabLat = B.half + 2.2, rotLat = cabLat + 5.5, faceD = stopBack + 8;
+    // only where the terminal facade is behind the stand: stands beyond its ends are remote stands
+    const along = dot(sub(at(faceD, rotLat), term.c), term.u);
+    if (Math.abs(along) > term.l / 2 - 4) continue;
+    const br = { stand: st, face: at(faceD, rotLat), rot: at(faceD - 5, rotLat), cab: at(-B.door, cabLat), sill: B.sill, floor: Math.min(term.h - 3, 5.2), f, l };
+    br.leg = add(br.rot, mul(sub(br.cab, br.rot), 0.3));
+    st.bridge = br;
+    L.bridges.push(br);
   }
   if (size < 2) for (let k = 0; k < 3; k++) tryB({ kind: 'tank', c: add(add(ap.c, mul(prim.u, -(ap.hl + 120 + k * 28))), mul(prim.n, S * (ap.hw + 60))), u: prim.u, l: 20, w: 20, h: 14 });
   return L;

@@ -3,7 +3,7 @@
 // free stand). Runway use is sequenced, including around the player.
 import * as Cesium from 'cesium';
 import { AircraftVisual } from '../world/aircraftVisual.js';
-import { findPath } from '../world/airportLayout.js';
+import { findPath, standPose, standFits, standsOverlapping } from '../world/airportLayout.js';
 import { byId } from '../sim/aircraft.js';
 import { DEG, FT, KT, NM, G0, clamp, wrapPi, distance, rng, qFromEuler } from '../sim/math.js';
 
@@ -63,13 +63,24 @@ export class Traffic {
     // occupy a share of the stands with parked aircraft (leave the player's stand free)
     const player = this.sim.fm;
     const R = this.R;
+    // the player's stand, and any stand their wings reach into, stay empty
+    const ps = this.sim.stand && L.stands.includes(this.sim.stand) ? this.sim.stand : null;
+    const keepFree = new Set(ps ? [ps, ...standsOverlapping(L, ps, this.sim.spec.b)] : []);
+    for (const st of keepFree) st.taken = 'player';
     for (const st of L.stands) {
-      if (R() > this.cfg.parked) continue;
+      if (keepFree.has(st) || R() > this.cfg.parked) continue;
       const [la, lo] = L.P.toGeo(...st.p);
       if (distance(la, lo, player.lat, player.lon) < 45) continue;
-      this.add({ state: 'parked', stand: st, L });
+      const spec = this.typeFor(L, st);
+      if (spec) this.add({ state: 'parked', stand: st, L, spec });
     }
     this.spawnT = 8 + R() * 20;
+  }
+  // a random type that fits the stand
+  typeFor(L, st) {
+    for (let i = 0; i < 8; i++) { const s = this.pickType(L); if (standFits(st, s)) return s; }
+    const ok = (TYPES[L.size] || TYPES[1]).map(byId).filter(s => standFits(st, s));
+    return ok.length ? ok[Math.floor(this.R() * ok.length)] : null;
   }
   pickType(L) {
     const list = TYPES[L.size] || TYPES[1];
@@ -85,7 +96,7 @@ export class Traffic {
     const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, texW: 2048, minimumPixelSize: 4 });
     const a = {
       spec, vis, L, state, ...cs, rest: restAttitude(spec),
-      p: stand ? [...stand.p] : [0, 0], hdg: stand ? stand.hdg : 0, v: 0, alt: 0, vs: 0, pitch: 0, roll: 0,
+      p: stand ? [...standPose(stand, spec).p] : [0, 0], hdg: stand ? stand.hdg : 0, v: 0, alt: 0, vs: 0, pitch: 0, roll: 0,
       stand, path: null, pi: 0, timer: 0, gear: 1, flaps: 0, engines: state !== 'parked', props: spec.engines.pos.map(() => ({ angle: 0, rpm: 0 })),
       waitT: this.R() * 400,
     };
@@ -304,11 +315,11 @@ export class Traffic {
           // first runway exit ahead of us
           const G = this.L.graph;
           const ahead = G.nodes.filter(n => n.runway && n.rw === e.rw.i).map(n => ({ n, d: (n.p[0] - a.p[0]) * e.u[0] + (n.p[1] - a.p[1]) * e.u[1] })).filter(x => x.d > 20).sort((x, y) => x.d - y.d);
-          const stand = this.L.stands.filter(st => !st.taken && !this.playerNear(st.p, 50)).sort(() => this.R() - 0.5)[0];
+          const stand = this.L.stands.filter(st => !st.taken && standFits(st, a.spec) && !this.playerNear(st.p, 50)).sort(() => this.R() - 0.5)[0];
           for (const { n } of ahead) {
             const path = stand && findPath(G, n.id, stand.node, true);
             if (path && path.ids.length > 1) {
-              a.state = 'taxi-in'; a.path = [n.p, ...path.ids.slice(1).map(id => G.nodes[id].p)]; a.pi = 0; a.stand = stand; stand.taken = a;
+              a.state = 'taxi-in'; a.path = [n.p, ...path.ids.slice(1, -1).map(id => G.nodes[id].p), standPose(stand, a.spec).p]; a.pi = 0; a.stand = stand; stand.taken = a;
               this.atc?.chatter(a, 'ground', `Ground, ${a.spoken}, clear of the runway.`, `${a.spoken}, taxi to stand ${stand.name} via ${path.names.join(' ') || 'the apron'}.`);
               break;
             }
@@ -320,7 +331,7 @@ export class Traffic {
       case 'taxi-in':
         if (this.drive(a, dt, 9)) {
           a.state = 'parked'; a.v = 0; a.done = true; a.engines = false; a.waitT = 300 + this.R() * 600;
-          a.p = [...a.stand.p]; a.hdg = a.stand.hdg;
+          a.p = [...standPose(a.stand, a.spec).p]; a.hdg = a.stand.hdg;
         }
         break;
     }

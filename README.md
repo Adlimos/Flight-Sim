@@ -23,7 +23,8 @@ a cold-and-dark cockpit in Advanced mode.
 | Shift+N, Shift+V, Shift+A | Follow flight plan, managed climb/descent, arm approach |
 | M | Map and flight plan |
 | T | ATC radio (hold V to talk, where the browser supports it) |
-| C, 1–4 | Cameras |
+| U | Pushback: straight back, Q / E swing the tail, U again to stop (the on-screen Pushback bar has tail-left / tail-right pushes to the taxilane) |
+| C, 1–4 | Cameras (the cockpit view, 1, shows the PFD, navigation display and engine display) |
 | Tab | Hide / show the A320 panels (Advanced mode) |
 | Ctrl+E | Start the engines |
 | K | Key help |

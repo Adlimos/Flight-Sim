@@ -9,6 +9,7 @@ import { createViewer, applyMapSettings, makeHeightSampler, terrariumHeightAsync
 import { AircraftVisual } from './world/aircraftVisual.js';
 import { AirportDB } from './world/airportDB.js';
 import { AirportRenderer } from './world/airportRender.js';
+import { fitStand, standPose } from './world/airportLayout.js';
 import { byId } from './sim/aircraft.js';
 import { DEG, FT, NM, clamp, destination, distance, bearing, wrapPi, qFromEuler } from './sim/math.js';
 import { loadSettings, saveSettings } from './app/settings.js';
@@ -26,6 +27,7 @@ import { OSMBuildings } from './world/osmBuildings.js';
 import { Traffic } from './app/traffic.js';
 import { A320Systems } from './a320/systems.js';
 import { Cockpit } from './a320/cockpit.js';
+import { GlassPanel } from './app/glass.js';
 import { initCustomModels } from './models/customModels.js';
 import { sunElevation } from './app/sun.js';
 
@@ -40,16 +42,16 @@ const viewer = await createViewer($('#globe'), S.map);
 const scene = viewer.scene, globe = scene.globe;
 setLoading('Loading 9,500 airports');
 const db = await new AirportDB().load();
-const airports = new AirportRenderer(viewer, db);
+const airports = new AirportRenderer(viewer, db, { heightAt: (lat, lon) => heightSampler(lat, lon) });
 const input = new Input();
 const audio = new Audio();
 const rig = new CameraRig(viewer, viewer.canvas);
 let weather = new Weather(S.weather);
 const wxVis = new WeatherVisuals(viewer, weather);
 let mode = 'menu';
-let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null;
+let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null, glass = null;
 let preview = null, lastSpawn = null;
-window.app = { viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), get buildings() { return buildings; }, applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
+window.app = { Cesium, viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), get buildings() { return buildings; }, get vis() { return vis; }, applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
 
 // ------------------------------------------------------------------ time of day
 function applyTime(lonRad) {
@@ -127,8 +129,8 @@ const menu = new Menu($('#ui'), {
 function previewSpot() {
   const apt = db.get(S.flight.airport) || db.get('KSFO');
   const L = airports.layout(apt);
-  const st = L.stands[+S.flight.stand] || L.stands[0];
-  if (st) { const [la, lo] = L.P.toGeo(...st.p); return { apt, lat: la, lon: lo, hdg: st.hdg }; }
+  const st = fitStand(L, byId(S.flight.aircraft), +S.flight.stand);
+  if (st) { const pose = standPose(st, byId(S.flight.aircraft)); const [la, lo] = L.P.toGeo(...pose.p); return { apt, lat: la, lon: lo, hdg: pose.hdg }; }
   const r = db.activeRunway(apt, S.weather.windDir, S.weather.windKt);
   return { apt, lat: r ? r.tlat : apt.lat, lon: r ? r.tlon : apt.lon, hdg: r ? r.hdg : 0 };
 }
@@ -187,9 +189,12 @@ async function startFlight() {
   const rwy = (f.runway && db.runwayEnds(apt).find(r => r.ident === f.runway)) || db.activeRunway(apt, w.windDir, w.windKt, spec.L > 30 ? 1800 : 0);
   let where;
   if (f.spawn === 'stand' && L.stands.length) {
-    const st = L.stands[+f.stand] || L.stands[0];
-    const [la, lo] = L.P.toGeo(...st.p);
-    where = { lat: la, lon: lo, heading: st.hdg, parked: true, stand: st };
+    // the chosen stand if the aircraft fits it, else the nearest one that does
+    const asked = L.stands[+f.stand] || L.stands[0];
+    const st = fitStand(L, spec, +f.stand);
+    const pose = standPose(st, spec);
+    const [la, lo] = L.P.toGeo(...pose.p);
+    where = { lat: la, lon: lo, heading: pose.hdg, parked: true, stand: st, moved: st !== asked ? asked : null };
   } else if (f.spawn === 'runway' || f.spawn === 'stand') {
     const [la, lo] = destination(rwy.lat, rwy.lon, rwy.hdg, Math.min(60, rwy.len * 0.03) + spec.L * 0.4);
     where = { lat: la, lon: lo, heading: rwy.hdg, runway: rwy };
@@ -216,6 +221,8 @@ async function startFlight() {
   if (sim.advanced) sim.sys = new A320Systems(sim);
   const gh = (terrainH(where.lat, where.lon) ?? hT ?? groundMSL + geoid) - geoid;
   sim.place({ ...where, groundH: gh });
+  sim.stand = where.stand || null;
+  sim.layout = L;
   sim.sys?.init(sim.coldDark);
   if (f.dest && db.get(f.dest) && f.dest !== apt.ident) {
     const dest = db.get(f.dest);
@@ -230,18 +237,21 @@ async function startFlight() {
   hud.setVisible(S.ui.hud && !sim.advanced);
   const msg = m => hud?.message(m);
   if (sim.advanced) cockpit = new Cockpit($('#cockpit'), sim, { audio, onMsg: msg });
+  glass = new GlassPanel($('#cockpit'), sim, { db });
   mapPanel = new MapPanel($('#panels'), { sim, db, airports, S, buildRoute: o => buildRoute(db, spec, o), onMsg: msg });
   if (f.traffic !== 'off') traffic = new Traffic(viewer, db, airports, { density: f.traffic, sim, terrainH, weather });
   if (f.atc) atc = new ATC($('#panels'), { sim, db, airports, traffic, weather, audio, voice: f.voice, apt, rwy, where, onMsg: msg });
   traffic?.attachATC(atc);
   sim.on((type, data) => {
     if (type === 'msg') msg(data);
+    else if (type === 'tug') vis?.setTug(!!data);
     else if (type === 'sound') audio.play(data);
     else if (type === 'touchdown') { hud?.showLanding(data); audio.thump(clamp(data.fpm / 600, 0.15, 1), 60); atc?.onTouchdown(data); }
     else if (type === 'crash') { audio.play('crash'); hud?.showCrash(data.reason, restart, toMenu); }
   });
   mode = 'flying';
   setLoading('');
+  if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
   msg(where.air ? (sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
     : where.parked ? (sim.coldDark ? 'Cold and dark. Tab opens the cockpit panels: start with the batteries on the overhead.' : 'At the gate. Release the parking brake (P), add a little throttle and steer with Q and E.')
       : `Lined up on runway ${rwy.ident}. Full throttle (F4) and rotate at ${spec.speeds.vr} kt.`);
@@ -269,6 +279,7 @@ function teardownFlight() {
   vis?.destroy(); vis = null;
   hud = null; $('#hud').innerHTML = '';
   cockpit?.destroy(); cockpit = null;
+  glass?.destroy(); glass = null;
   mapPanel?.destroy(); mapPanel = null;
   atc?.destroy(); atc = null;
   traffic?.destroy(); traffic = null;
@@ -320,6 +331,8 @@ scene.preUpdate.addEventListener(() => {
   vis?.update(st, sim.paused ? 0 : dt);
   const inside = rig.mode === 'cockpit';
   vis?.setShow(!inside);
+  glass?.setVisible(inside && !(cockpit && cockpit.visible) && S.ui.hud !== false);
+  glass?.update(dt);
   rig.update(dt, { ...st, vel: fm.vel, heading: fm.heading, L: sim.spec.L, eye: sim.spec.eye }, (a, b) => visH(a, b) ?? terrainH(a, b), towerPos);
   const sun = sunNow(fm.lat, fm.lon);
   airports.update(fm.lat, fm.lon, now, viewer.camera.positionWC, sun);

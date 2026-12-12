@@ -5,10 +5,10 @@
 import { AV } from '../app/pfd.js';
 import { DEG, FT, KT, NM, clamp, wrap360, distance, bearing, wrapPi } from '../sim/math.js';
 
-const C = { g: '#2fe05a', w: '#f2f5f7', c: '#33d3f0', a: '#ffa21f', r: '#ff3b30', m: '#f04fe8', y: '#ffe14a', grey: '#8a97a3', bg: '#05090c' };
+export const C = { g: '#2fe05a', w: '#f2f5f7', c: '#33d3f0', a: '#ffa21f', r: '#ff3b30', m: '#f04fe8', y: '#ffe14a', grey: '#8a97a3', bg: '#05090c' };
 const FONT = '"Barlow Condensed", "Arial Narrow", sans-serif';
 
-function kit(g, W, H) {
+export function kit(g, W, H) {
   g.setTransform(W / 1000, 0, 0, H / 1000, 0, 0);
   g.fillStyle = C.bg; g.fillRect(0, 0, 1000, 1000);
   g.lineJoin = 'round'; g.lineCap = 'round';

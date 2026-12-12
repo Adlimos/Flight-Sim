@@ -219,6 +219,25 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 .ap-btns { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 .ap-btns button { background: var(--panel); border: 1px solid var(--edge); border-radius: 4px; font-family: var(--cond); font-weight: 600; font-size: .82rem; padding: 6px 0; color: var(--ink-2); position: relative; }
 .ap-btns button.on { color: var(--ink); border-color: var(--green); box-shadow: inset 0 -3px 0 var(--green); }
+.hud-push { position: absolute; top: 12px; left: 14px; display: flex; gap: 6px; align-items: center; background: rgba(30, 41, 51, .9); border: 1px solid var(--edge); border-radius: 8px; padding: 6px 8px 6px 12px; font-size: .86rem; backdrop-filter: blur(6px); white-space: nowrap; z-index: 3; }
+.hud-push .push-label { font-family: var(--cond); font-size: 1rem; margin-right: 4px; }
+.hud-push .push-sub { color: var(--ink-2); margin-right: 6px; }
+.hud-push button { background: var(--panel); border: 1px solid var(--edge); border-radius: 4px; padding: 5px 10px; font-family: var(--cond); font-weight: 600; font-size: .9rem; color: var(--ink-2); }
+.hud-push button:hover { color: var(--ink); border-color: var(--cyan); }
+.hud-push button[data-tail="stop"] { color: var(--ink); border-color: var(--amber, #e0a53a); }
+:root { --glass-h: min(clamp(200px, 38vh, 420px), calc((100vw - 76px) / 3)); }
+.glass { position: absolute; left: 0; right: 0; bottom: 0; height: var(--glass-h); display: flex; justify-content: center; align-items: stretch; gap: 14px; padding: 14px 16px 12px; box-sizing: border-box;
+  background: linear-gradient(#262d33, #171c21 30%, #12161a); border-top: 2px solid #3a434b; box-shadow: 0 -10px 24px rgba(0,0,0,.45); }
+.glass::before { content: ""; position: absolute; left: 0; right: 0; top: -14px; height: 12px; background: linear-gradient(transparent, rgba(0,0,0,.35)); pointer-events: none; }
+.glass[hidden] { display: none; }
+.glass-du { position: relative; height: 100%; aspect-ratio: 1; background: #05090c; border: 5px solid #2a3137; border-radius: 6px; box-shadow: inset 0 0 0 1px #0a0d10, 0 1px 0 #3d464e; overflow: hidden; }
+.glass-du canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.glass-nd-ctl { position: absolute; right: 4px; bottom: 4px; display: flex; align-items: center; gap: 2px; font-family: var(--cond); font-size: .8rem; color: #cfd8df; opacity: .55; transition: opacity .15s; }
+.glass-du:hover .glass-nd-ctl, .glass-nd-ctl:focus-within { opacity: 1; }
+.glass-nd-ctl button { background: #1d242a; border: 1px solid #3a434b; border-radius: 3px; color: #e6edf2; font-family: var(--cond); font-weight: 600; font-size: .8rem; padding: 1px 6px; min-width: 22px; }
+.glass-nd-ctl output { min-width: 42px; text-align: center; }
+body.glass-on .hud-pfd, body.glass-on .hud-strip { display: none; }
+body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .hud-top { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; font-family: var(--cond); font-size: 1rem; color: var(--ink-2); background: rgba(30, 41, 51, .75); padding: 4px 14px; border-radius: 999px; white-space: nowrap; }
 .hud-top .ac { color: var(--ink); }
 .hud-top .stall { color: #fff; background: var(--red); padding: 0 8px; border-radius: 3px; }

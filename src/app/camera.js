@@ -46,6 +46,7 @@ export class CameraRig {
   // st: { lat, lon, alt (render), q, vel[NED], heading, L, eye[body], gearLen }
   update(dt, st, groundHeightAt, towerFn) {
     const cam = this.cam;
+    if (this.mode === 'free') return; // camera left where it is (debugging / screenshots)
     cam.frustum.fov = this.fov * DEG;
     const M = modelMatrix(st.lat, st.lon, st.alt, st.q, this.M);
     const toW = (x, y, z) => Cesium.Matrix4.multiplyByPoint(M, new C3(x, -y, -z), new C3());

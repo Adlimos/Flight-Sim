@@ -31,6 +31,7 @@ export const BINDINGS = [
     ['armSpoilers', 'Arm ground spoilers', ['Shift+Slash']],
     ['brakes', 'Wheel brakes (hold)', ['KeyB', 'Period']],
     ['parking', 'Parking brake', ['KeyP', 'Ctrl+Period']],
+    ['pushback', 'Pushback (Q / E swing the tail, again to stop)', ['KeyU']],
     ['autobrake', 'Cycle autobrake', ['Shift+KeyB']],
     ['lights', 'Exterior lights', ['KeyL']],
   ] },

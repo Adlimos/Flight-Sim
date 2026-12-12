@@ -28,6 +28,13 @@ export class HUD {
     // messages
     this.msgs = h('div', 'hud-msgs'); root.appendChild(this.msgs);
     this.center = h('div', 'hud-center'); root.appendChild(this.center);
+    // pushback: shown while stopped on the ground, and while the tug is connected
+    this.push = h('div', 'hud-push'); root.appendChild(this.push);
+    this.push.addEventListener('click', e => {
+      const b = e.target.closest('button'); if (!b) return;
+      if (b.dataset.tail === 'stop') sim.stopPushback(); else sim.pushback({ tail: b.dataset.tail });
+    });
+    this.pushState = '';
     this.visible = true;
     this.lastStrip = 0;
   }
@@ -80,7 +87,24 @@ export class HUD {
       btn.click();
     }, { passive: false });
   }
+  updatePush() {
+    const sim = this.sim, fm = sim.fm, T = sim.tug;
+    const show = fm.onGround && (T || (fm.gs < 0.5 && !fm.engines.some(e => e.throttle > 0.3)));
+    const state = !show ? '' : T ? `tug:${T.tail}:${T.stopping}:${T.waiting}:${Math.round(T.s)}` : 'idle';
+    if (state === this.pushState) return;
+    this.pushState = state;
+    this.push.style.display = show ? '' : 'none';
+    if (!show) return;
+    if (T) {
+      const what = T.tail === 'manual' ? 'Q / E swing the tail' : T.tail === 'straight' ? 'Straight back' : `Tail ${T.tail}`;
+      const left = isFinite(T.total) ? ` · ${Math.max(0, Math.round(T.total - T.s))} m to go` : ` · ${Math.round(T.s)} m`;
+      this.push.innerHTML = `<span class="push-label">${T.waiting ? 'Tug waiting: release the parking brake (P)' : T.stopping ? 'Tug stopping' : 'Pushing back'}</span><span class="push-sub">${what}${left}</span><button data-tail="stop">Stop</button>`;
+    } else {
+      this.push.innerHTML = `<span class="push-label">Pushback</span><button data-tail="left" title="Push back and swing the tail left (nose ends pointing right)">Tail left</button><button data-tail="straight">Straight</button><button data-tail="right" title="Push back and swing the tail right (nose ends pointing left)">Tail right</button><button data-tail="manual" title="Push back and steer the tail yourself with Q / E. U stops.">Steer (U)</button>`;
+    }
+  }
   update(dt) {
+    this.updatePush();
     if (!this.visible) return;
     const sim = this.sim, fm = sim.fm, ap = sim.ap, s = sim.spec;
     // PFD canvas

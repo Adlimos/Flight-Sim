@@ -63,7 +63,7 @@ export class Sim {
       this.throttle = 0;
       this.ap.alt = Math.round((where.groundH / FT + 5000) / 1000) * 1000;
       this.ap.hdg = Math.round((where.heading / DEG + 360) % 360);
-      this.ap.spd = s.speeds.v2 + 20;
+      this.ap.spd = s.speeds.v2 ? s.speeds.v2 + 20 : Math.round(s.speeds.vy ?? s.speeds.vr + 15);
       this.lights.landing = !where.parked && !!where.runway;
       this.lights.beacon = !this.coldDark;
       this.lights.strobe = !!where.runway;
@@ -87,6 +87,7 @@ export class Sim {
         fm.gearLever = fm.gearLever ? 0 : 1; this.emit('msg', fm.gearLever ? 'Gear down' : 'Gear up'); this.emit('sound', 'gear'); break;
       case 'spoilers': fm.spoilerLever = fm.spoilerLever > 0 ? 0 : (fm.onGround ? 1 : 0.6); fm.spoilerArmed = false; this.emit('msg', fm.spoilerLever ? 'Speed brakes extended' : 'Speed brakes retracted'); break;
       case 'armSpoilers': fm.spoilerArmed = !fm.spoilerArmed; fm.spoilerLever = 0; this.emit('msg', fm.spoilerArmed ? 'Ground spoilers armed' : 'Ground spoilers disarmed'); break;
+      case 'pushback': if (this.tug) this.stopPushback(); else this.pushback({ tail: 'manual' }); break;
       case 'parking': fm.parkingBrake = !fm.parkingBrake; this.emit('msg', fm.parkingBrake ? 'Parking brake set' : 'Parking brake released'); break;
       case 'autobrake': fm.autobrake = (fm.autobrake + 1) % 4; this.emit('msg', 'Autobrake ' + ['off', 'LO', 'MED', 'MAX'][fm.autobrake]); break;
       case 'lights': {
@@ -133,11 +134,12 @@ export class Sim {
   step(dt, controls, groundFn) {
     if (this.paused) return;
     const fm = this.fm, ap = this.ap, s = this.spec;
+    this.ctl = controls;
     dt = Math.min(dt, 0.1) * this.rate;
     this.time += dt;
     // pilot inputs
     const inp = this.inp;
-    inp.pitch = controls.pitch; inp.roll = controls.roll; inp.yaw = controls.yaw;
+    inp.pitch = controls.pitch; inp.roll = controls.roll; inp.yaw = this.tug ? 0 : controls.yaw;
     // big control input overrides the autopilot
     if (ap.engaged && (Math.abs(controls.pitch) > 0.5 || Math.abs(controls.roll) > 0.5)) { ap.engage(false); this.emit('msg', 'Autopilot disconnected by control input'); this.emit('sound', 'apoff'); }
     // throttle lever
@@ -153,7 +155,8 @@ export class Sim {
     if (!(fm.autobrake && fm.onGround && fm.groundTime > 1 && brake < 0.1)) { fm.brakeL = brake; fm.brakeR = brake; }
     if (brake > 0.3 && fm.autobrake && fm.onGround) fm.autobrake = 0;
     const gsKt = fm.gs / KT;
-    fm.tiller = fm.onGround ? clamp(controls.yaw * (gsKt < 20 ? 1 : Math.max(0.1, 1 - (gsKt - 20) / 60)), -1, 1) : 0;
+    // with the tug connected the nose gear follows the tug (Q / E steer the tug instead)
+    fm.tiller = fm.onGround && !this.tug ? clamp(controls.yaw * (gsKt < 20 ? 1 : Math.max(0.1, 1 - (gsKt - 20) / 60)), -1, 1) : 0;
     if (ap.out.tiller !== undefined && ap.engaged) fm.tiller = ap.out.tiller;
 
     // environment
@@ -190,19 +193,58 @@ export class Sim {
     this.afterStep();
   }
 
-  // pushback tug: pushes the aircraft straight back, then swings the tail round
-  pushback(dist = 40, dir = 1) { this.tug = { dist, left: dist, dir, waiting: false }; this.emit('msg', 'Tug connected'); }
+  // Pushback. tail: 'left' | 'right' (the tug pushes straight back, then swings the tail so the
+  // aircraft ends on the taxilane facing along it), 'straight', or 'manual' (straight back while
+  // Q / E swing the tail; press the pushback key again to stop).
+  pushback(opt = {}) {
+    const fm = this.fm, s = this.spec;
+    if (this.tug) return this.stopPushback();
+    if (!fm.onGround || fm.gs > 1) { this.emit('msg', 'Pushback needs the aircraft stopped on the ground'); return false; }
+    const tail = opt.tail || 'manual';
+    // how far back the taxilane is, when we are on a stand
+    let D = Math.max(30, s.L * 0.9);
+    const st = this.stand, L = this.layout;
+    if (st && L) {
+      const here = L.P.toLocal(fm.lat, fm.lon), f = [Math.sin(fm.heading), Math.cos(fm.heading)];
+      const d = [here[0] - st.lead[0], here[1] - st.lead[1]];
+      const back = d[0] * f[0] + d[1] * f[1], side = Math.abs(d[0] * f[1] - d[1] * f[0]);
+      if (back > 15 && back < 400 && side < 40 && Math.abs(wrapPi(fm.heading - st.hdg)) < 25 * DEG) D = back;
+    }
+    const R = clamp(D * 0.5, 15, 45);
+    const segs = tail === 'manual' ? [{ len: Infinity, manual: true }]
+      : tail === 'straight' ? [{ len: D, rate: 0 }]
+        : [{ len: Math.max(0, D - R), rate: 0 }, { len: R * Math.PI / 2, rate: (tail === 'left' ? 1 : -1) / R }];
+    this.tug = { segs, i: 0, segS: 0, s: 0, total: segs.reduce((a, g) => a + g.len, 0), v: 0, vmax: 1.4, rmin: Math.max(12, s.L * 0.4), tail, waiting: false, stopping: false };
+    this.emit('msg', tail === 'manual' ? 'Tug connected: pushing back. Q / E swing the tail, U stops.' : `Tug connected: pushing back, tail ${tail}.`);
+    this.emit('tug', this.tug);
+    return true;
+  }
+  stopPushback() { if (this.tug && !this.tug.stopping) { this.tug.stopping = true; this.emit('msg', 'Tug stopping'); } }
   tugStep(h) {
     const fm = this.fm, T = this.tug;
-    if (!fm.onGround) { this.tug = null; return; }
-    if (fm.parkingBrake || fm.brakeL > 0.3) { if (!T.waiting) { T.waiting = true; this.emit('msg', 'Tug waiting: release the parking brake (P)'); } return; }
-    const v = 1.3, hd = fm.heading;
+    if (!fm.onGround) { this.tug = null; this.emit('tug', null); return; }
+    if (fm.parkingBrake || fm.brakeL > 0.3) {
+      T.v = 0;
+      if (T.stopping) { this.tug = null; this.emit('tug', null); this.emit('msg', 'Tug disconnected'); return; }
+      if (!T.waiting) { T.waiting = true; this.emit('msg', 'Tug waiting: release the parking brake (P)'); }
+      return;
+    }
+    T.waiting = false;
+    const seg = T.segs[T.i];
+    // ease off over the last metres, gentle start
+    const left = T.total - T.s;
+    const target = T.stopping ? 0 : Math.min(T.vmax, 0.2 + left * 0.3);
+    T.v += clamp(target - T.v, -0.6 * h, 0.35 * h);
+    const v = Math.max(0, T.v), hd = fm.heading;
     fm.vel[0] = -Math.cos(hd) * v; fm.vel[1] = -Math.sin(hd) * v;
-    fm.w[2] = T.left < T.dist * 0.7 ? T.dir * 0.06 : 0;
-    T.left -= v * h;
-    if (T.left <= 0) {
+    // yaw rate (positive = nose right = tail left)
+    fm.w[2] = seg.manual ? clamp(-(this.ctl?.yaw || 0), -1, 1) * v / T.rmin : seg.rate * v;
+    T.s += v * h; T.segS += v * h;
+    if (T.segS >= seg.len) { T.i++; T.segS = 0; }
+    if (T.i >= T.segs.length || (T.stopping && T.v <= 0.01)) {
       fm.vel[0] = fm.vel[1] = 0; fm.w[2] = 0; this.tug = null;
-      this.emit('msg', 'Pushback complete. Start the engines, then call ground for taxi.');
+      this.emit('tug', null);
+      this.emit('msg', 'Pushback complete, tug disconnected. Set the parking brake (P), then start the engines and taxi.');
     }
   }
 

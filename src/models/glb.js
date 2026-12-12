@@ -34,7 +34,7 @@ export class Mesh {
 // nodes: [{ name, meshes: [{ mesh, material }], children: [indices], translation? }]
 // materials: [{ name, color:[r,g,b,a], metallic, roughness, emissive:[r,g,b], texture: imageIndex, mrTexture: imageIndex, alpha }]
 // images: [Uint8Array png]
-export function buildGLB({ nodes, materials, images = [], rootChildren }) {
+export function buildGLB({ nodes, materials, images = [], rootChildren, repeat = false }) {
   const chunks = []; let byteLength = 0;
   const bufferViews = [], accessors = [];
   function addView(data, target) {
@@ -78,6 +78,7 @@ export function buildGLB({ nodes, materials, images = [], rootChildren }) {
     if (prims.length) { meshes.push({ primitives: prims }); g.mesh = meshes.length - 1; }
     if (nd.children && nd.children.length) g.children = nd.children;
     if (nd.translation) g.translation = nd.translation;
+    if (nd.rotation) g.rotation = nd.rotation;
     return g;
   });
   const imgs = images.map(png => ({ bufferView: addView(png), mimeType: 'image/png' }));
@@ -89,11 +90,12 @@ export function buildGLB({ nodes, materials, images = [], rootChildren }) {
       name: m.name, doubleSided: true,
       pbrMetallicRoughness: { baseColorFactor: m.color || [1, 1, 1, 1], metallicFactor: m.metallic ?? 0.1, roughnessFactor: m.roughness ?? 0.5, ...(m.texture !== undefined ? { baseColorTexture: { index: m.texture } } : {}), ...(m.mrTexture !== undefined ? { metallicRoughnessTexture: { index: m.mrTexture } } : {}) },
       ...(m.emissive ? { emissiveFactor: m.emissive } : {}),
+      ...(m.emTexture !== undefined ? { emissiveTexture: { index: m.emTexture } } : {}),
       ...(m.alpha ? { alphaMode: 'BLEND' } : {}),
     })),
     buffers: [{ byteLength }],
   };
-  if (imgs.length) { gltf.images = imgs; gltf.textures = imgs.map((_, i) => ({ source: i, sampler: 0 })); gltf.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: 33071, wrapT: 33071 }]; }
+  if (imgs.length) { gltf.images = imgs; gltf.textures = imgs.map((_, i) => ({ source: i, sampler: 0 })); gltf.samplers = [{ magFilter: 9729, minFilter: 9987, wrapS: repeat ? 10497 : 33071, wrapT: repeat ? 10497 : 33071 }]; }
   const json = new TextEncoder().encode(JSON.stringify(gltf));
   const jsonPad = (4 - (json.length % 4)) % 4;
   const binPad = (4 - (byteLength % 4)) % 4;
@@ -107,4 +109,14 @@ export function buildGLB({ nodes, materials, images = [], rootChildren }) {
   dv.setUint32(o, byteLength + binPad, true); dv.setUint32(o + 4, 0x004E4942, true); o += 8;
   for (const c of chunks) { out.set(c, o); o += c.byteLength; }
   return out;
+}
+
+// Cesium caches glTF loaded from bytes under the model's basePath (default ''), so two different
+// in-memory models alive at once would share the first one's JSON and buffers. Give every distinct
+// byte array its own path; models made from the same bytes still share the cache.
+const glbIds = new WeakMap();
+let glbNext = 0;
+export function glbBasePath(bytes) {
+  if (!glbIds.has(bytes)) glbIds.set(bytes, ++glbNext);
+  return `memory-glb/${glbIds.get(bytes)}/`;
 }
