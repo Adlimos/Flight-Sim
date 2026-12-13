@@ -31,6 +31,7 @@ import { Cockpit } from './a320/cockpit.js';
 import { GlassPanel } from './app/glass.js';
 import { Loader } from './app/loader.js';
 import { TitleScreen } from './app/title.js';
+import { catchUp } from './app/catchup.js';
 import { initCustomModels, customModelInfo } from './models/customModels.js';
 import { loadLiveries, liveryById, liveriesFor } from './models/liveries.js';
 import { sunElevation } from './app/sun.js';
@@ -363,13 +364,19 @@ const msgOut = m => hud?.message(m);
 input.on(doAction);
 
 // ------------------------------------------------------------------ main loop
-let last = performance.now();
+let last = performance.now(), lastWall = Date.now();
 scene.preUpdate.addEventListener(() => {
   const now = performance.now();
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  // the wall clock keeps going while the page sleeps (hidden tab, closed lid); frames do not
+  const wall = Date.now(), gap = (wall - lastWall) / 1000; lastWall = wall;
   if (mode === 'menu') { updatePreview(now); return; }
   if ((mode !== 'flying' && mode !== 'paused') || !sim) return;
   const fm = sim.fm;
+  if (gap > 5 && mode === 'flying' && !sim.paused) {
+    const m = catchUp(sim, gap * sim.rate);
+    if (m) { hud?.message(m, '', 12000); rig.smoothHdg = null; rig.tower = null; visOff = visOffTarget = 0; }
+  }
   const ctl = input.poll(dt);
   cockpit?.controls(ctl, dt);
   if (mode === 'flying') sim.step(dt, ctl, groundAt);

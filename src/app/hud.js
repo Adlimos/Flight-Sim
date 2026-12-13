@@ -48,11 +48,11 @@ export class HUD {
   }
   setVisible(v) { this.visible = v; this.el.style.display = v ? '' : 'none'; }
   setActive(act, on) { this.dock.querySelector(`[data-act=${act}]`)?.classList.toggle('on', !!on); }
-  message(t, tone = '') {
+  message(t, tone = '', ms = 3500) {
     const m = h('div', 'msg ' + tone, t);
     this.msgs.appendChild(m);
     while (this.msgs.children.length > 4) this.msgs.firstChild.remove();
-    setTimeout(() => { m.classList.add('out'); setTimeout(() => m.remove(), 400); }, 3500);
+    setTimeout(() => { m.classList.add('out'); setTimeout(() => m.remove(), 400); }, ms);
   }
   buildAP() {
     const sim = this.sim, ap = sim.ap;

@@ -6,6 +6,13 @@ a cold-and-dark cockpit in Advanced mode.
 
 **Play:** https://adlimos.github.io/Flight-Sim/
 
+Long flights keep going while you are away. Browsers stop a page that is hidden or on a computer
+with the lid closed. When it wakes, the sim works out how long it slept and, if the autopilot was
+flying, moves the aircraft on: along the flight plan (or the held heading), at its cruise speed and
+altitude, burning the fuel it would have burnt. It stops at the top of descent, so the approach is
+always yours, or with 30 minutes of fuel left. Below 1,500 ft, or with the autopilot off, the
+flight waits.
+
 ## Controls (Simple mode)
 
 | Key | Action |
