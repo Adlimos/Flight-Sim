@@ -68,3 +68,13 @@ Poly Pizza, Sketchfab (filter by downloadable + license) and Quaternius.
 
 Imagery © Esri World Imagery; terrain from the AWS Terrain Tiles (Terrarium); 3D buildings
 © OpenStreetMap contributors via Overpass; airport and navaid data from OurAirports (public domain); the world map outline from Natural Earth (public domain, built by `scripts/build-worldmap.mjs`).
+
+### Airport stands and taxiways
+
+`public/data/gn` holds the real parking stands and taxi networks of about 1,100 airports.
+They come from the FlightGear ground networks in
+[mherweg/airports](https://github.com/mherweg/airports), which were made from the X-Plane
+Scenery Gateway airport data. That data is licensed under the GNU General Public License,
+version 2 or later. `scripts/build-groundnets.mjs` converts it: it keeps only the airports in
+`public/data/airports.json` and stores the positions in a compact local grid. Airports without
+a network get a generated layout.

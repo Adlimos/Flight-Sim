@@ -124,12 +124,14 @@ export function fitStand(L, spec, want = 0) {
   const w = S[Math.max(0, Math.min(S.length - 1, want | 0))];
   if (standFits(w, spec)) return w;
   const ok = S.filter(s => standFits(s, spec));
-  if (ok.length) return ok.sort((a, b) => Math.abs(a.off - w.off) - Math.abs(b.off - w.off))[0];
-  return S.slice().sort((a, b) => b.maxSpan - a.maxSpan || Math.abs(a.off - w.off) - Math.abs(b.off - w.off))[0];
+  const far = s => len(sub(s.stop || s.p, w.stop || w.p));
+  if (ok.length) return ok.sort((a, b) => far(a) - far(b))[0];
+  return S.slice().sort((a, b) => b.maxSpan - a.maxSpan || far(a) - far(b))[0];
 }
 // stands whose space a parked aircraft of this span would overlap
 export function standsOverlapping(L, st, span) {
-  return L.stands.filter(o => o !== st && Math.abs(o.off - st.off) < span / 2 + o.width / 2 - 1);
+  const at = st.stop || st.p;
+  return L.stands.filter(o => o !== st && len(sub(o.stop || o.p, at)) < span / 2 + o.width / 2 - 1);
 }
 
 export function buildLayout(apt) {
@@ -349,22 +351,26 @@ export function buildLayout(apt) {
 
 // --- graph search (Dijkstra) returning node ids and the taxiway names traversed
 export function findPath(G, from, to, avoidRunways = true) {
-  const n = G.nodes.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), done = new Uint8Array(n);
+  // Dijkstra with a binary heap (real ground networks have thousands of nodes)
+  const n = G.nodes.length, dist = new Float64Array(n).fill(Infinity), prev = new Int32Array(n).fill(-1), via = new Array(n), done = new Uint8Array(n);
   const adj = Array.from({ length: n }, () => []);
   for (const e of G.edges) { if (avoidRunways && e.kind === 'runway') continue; adj[e.a].push([e.b, e]); adj[e.b].push([e.a, e]); }
-  dist[from] = 0;
-  for (;;) {
-    let u = -1, bd = Infinity;
-    for (let i = 0; i < n; i++) if (!done[i] && dist[i] < bd) { bd = dist[i]; u = i; }
-    if (u < 0 || u === to) break;
+  const heap = [];
+  const push = (d, v) => { heap.push([d, v]); let i = heap.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (heap[p][0] <= heap[i][0]) break; [heap[p], heap[i]] = [heap[i], heap[p]]; i = p; } };
+  const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === i) break; [heap[m], heap[i]] = [heap[i], heap[m]]; i = m; } } return top; };
+  dist[from] = 0; push(0, from);
+  while (heap.length) {
+    const [d, u] = pop();
+    if (done[u]) continue;
     done[u] = 1;
-    for (const [v, e] of adj[u]) { const nd = dist[u] + e.d * (e.kind === 'runway' ? 3 : 1); if (nd < dist[v]) { dist[v] = nd; prev[v] = u; } }
+    if (u === to) break;
+    for (const [v, e] of adj[u]) { const nd = d + e.d * (e.kind === 'runway' ? 3 : 1); if (nd < dist[v]) { dist[v] = nd; prev[v] = u; via[v] = e; push(nd, v); } }
   }
   if (dist[to] === Infinity) return null;
   const ids = []; for (let v = to; v >= 0; v = prev[v]) ids.unshift(v);
   const names = [];
-  for (let i = 0; i < ids.length - 1; i++) {
-    const e = G.edges.find(e => (e.a === ids[i] && e.b === ids[i + 1]) || (e.b === ids[i] && e.a === ids[i + 1]));
+  for (let i = 1; i < ids.length; i++) {
+    const e = via[ids[i]];
     if (e && e.name !== 'STAND' && e.name !== 'APRON' && e.name !== 'RWY' && names[names.length - 1] !== e.name) names.push(e.name);
   }
   return { ids, names, d: dist[to] };

@@ -117,7 +117,7 @@ function towerPos(lat, lon) {
 
 // ------------------------------------------------------------------ menu + preview
 const menu = new Menu($('#ui'), {
-  db, settings: S, layoutOf: apt => airports.layout(apt),
+  db, settings: S, layoutOf: apt => airports.layout(apt), prepareLayout: apt => airports.prepare(apt),
   onSave: () => saveSettings(S),
   onChange: what => {
     if (what === 'weather') { weather.set(S.weather); }
@@ -150,7 +150,12 @@ function acLoading(v, spec) {
   const t = setTimeout(() => { if (acloadFor === v && mode === 'menu') { acload.querySelector('p').textContent = `Loading ${spec.name}`; acload.hidden = false; } }, 120);
   v.loaded.then(() => { clearTimeout(t); if (acloadFor === v) { acload.hidden = true; acloadFor = null; } });
 }
-function showPreview() {
+let previewTok = 0;
+async function showPreview() {
+  const tok = ++previewTok;
+  // the airport's real gates, where there are any, before placing the aircraft on one
+  await airports.prepare(db.get(S.flight.airport) || db.get('KSFO'));
+  if (tok !== previewTok || mode !== 'menu') return;
   const spec = byId(S.flight.aircraft);
   const spot = previewSpot();
   airports.pin(spot.apt.ident);
@@ -200,7 +205,7 @@ async function startFlight() {
   weather = new Weather(S.weather);
   wxVis.w = weather; wxVis.fogInit = false;
   applyTime(apt.lon);
-  const L = airports.layout(apt);
+  const L = await airports.prepare(apt);
   const f = S.flight, w = S.weather;
   const rwy = (f.runway && db.runwayEnds(apt).find(r => r.ident === f.runway)) || db.activeRunway(apt, w.windDir, w.windKt, spec.L > 30 ? 1800 : 0);
   let where;

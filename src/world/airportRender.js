@@ -3,11 +3,22 @@
 // flashers, PAPI that responds to your glide path, taxiway edge lights).
 import * as Cesium from 'cesium';
 import { buildLayout, rectCorners } from './airportLayout.js';
+import { groundnetIndex, loadGroundnet, buildLayoutGN } from './groundnet.js';
 import { glbBasePath } from '../models/glb.js';
 import { buildAirportGLB } from './airportModels.js';
 import { DEG, FT, distance, rng } from '../sim/math.js';
 
 const C = Cesium.Color;
+// a ground corridor instance, or null where Cesium cannot work out its extent (doubling back,
+// repeated points): one bad instance stops the renderer for the whole batch
+function corridorInstance(positions, width, color, corner) {
+  const opts = { positions, width, ...(corner ? { cornerType: corner } : {}) };
+  try {
+    const r = Cesium.CorridorGeometry.computeRectangle(opts);
+    if (!r || ![r.west, r.south, r.east, r.north].every(Number.isFinite) || r.east - r.west > 0.01 || r.north - r.south > 0.01) return null;
+  } catch { return null; }
+  return new Cesium.GeometryInstance({ geometry: new Cesium.CorridorGeometry(opts), attributes: { color } });
+}
 const COL = {
   asphalt: C.fromCssColorString('#3b3d40'), shoulder: C.fromCssColorString('#55575a'), taxi: C.fromCssColorString('#45474a'),
   apron: C.fromCssColorString('#8e9091'), grass: C.fromCssColorString('#5b6b3a'), yellow: C.fromCssColorString('#e8b923'),
@@ -107,11 +118,27 @@ export class AirportRenderer {
     this.texCache = { terminal: facadeTexture('terminal'), hangar: facadeTexture('hangar'), garage: facadeTexture('garage') };
     this.pinned = new Set();
     this.lastCheck = 0;
+    this.gn = new Map(); // ident -> ground network data, or null where there is none
+    groundnetIndex().then(i => { this.gnIndex = i; });
   }
+  // The airport's ground layout: its real gates and taxiways where a ground network exists, else a
+  // generated one. Call prepare() first so the real data is in; until then an airport that has real
+  // data gets a generated layout that is not kept.
   layout(apt) {
-    if (!this.layouts.has(apt.ident)) this.layouts.set(apt.ident, buildLayout(apt));
-    return this.layouts.get(apt.ident);
+    if (this.layouts.has(apt.ident)) return this.layouts.get(apt.ident);
+    const gn = this.gn.get(apt.ident);
+    if (gn === undefined && this.gnIndex?.has(apt.ident)) { this.prepare(apt); return buildLayout(apt); }
+    const L = gn ? buildLayoutGN(apt, gn, buildLayout(apt)) : buildLayout(apt);
+    this.layouts.set(apt.ident, L);
+    return L;
   }
+  async prepare(apt) {
+    if (!apt) return null;
+    this.gnIndex ??= await groundnetIndex();
+    if (!this.gn.has(apt.ident)) this.gn.set(apt.ident, this.gnIndex.has(apt.ident) ? await loadGroundnet(apt.ident) : null);
+    return this.layout(apt);
+  }
+  hasRealLayout(apt) { return !!this.gnIndex?.has(apt.ident); }
   pin(ident) { this.pinned.add(ident); }
   // after the terrain source changes: drop everything so it is rebuilt on the new ground heights
   reloadAll() { for (const id of [...this.loaded.keys()]) this.unload(id); this.lastCheck = -Infinity; }
@@ -124,7 +151,8 @@ export class AirportRenderer {
       for (const id of this.pinned) { const a = this.db.get(id); if (a && !near.includes(a) && distance(lat, lon, a.lat, a.lon) < 80000) near.push(a); }
       const want = new Set(near.map(a => a.ident));
       for (const [id, v] of this.loaded) if (!want.has(id) && distance(lat, lon, v.apt.lat, v.apt.lon) > this.radius * 1.4) this.unload(id);
-      for (const a of near) if (!this.loaded.has(a.ident)) this.load(a);
+      // fetch the real layout first; the airport is drawn on the next check once it is in
+      for (const a of near) if (!this.loaded.has(a.ident)) { if (this.gnIndex && !this.gnIndex.has(a.ident) || this.gn.has(a.ident)) this.load(a); else this.prepare(a); }
     }
     this.animateLights(now, camPos);
   }
@@ -143,8 +171,14 @@ export class AirportRenderer {
 
     // aprons
     for (const a of L.aprons) E.add({ polygon: { hierarchy: pos(rectCorners(a.rect)), material: COL.apron, zIndex: 0, classificationType: Cesium.ClassificationType.TERRAIN } });
-    // taxiways
-    for (const t of L.taxiways) {
+    // taxiways. Real networks: yellow centrelines only, batched (the imagery shows the real pavement)
+    if (L.gn) {
+      const yel = Cesium.ColorGeometryInstanceAttribute.fromColor(COL.yellow);
+      // drop repeated points: a zero-length corridor stops the renderer
+      const clean = pts => pts.filter((q, k) => !k || Math.hypot(q[0] - pts[k - 1][0], q[1] - pts[k - 1][1]) > 0.5);
+      const inst = L.taxiways.map(t => clean(t.pts)).filter(q => q.length > 1).map(q => corridorInstance(pos(q), 0.5, yel, Cesium.CornerType.ROUNDED)).filter(Boolean);
+      if (inst.length) (rec.paint ??= []).push(inst);
+    } else for (const t of L.taxiways) {
       E.add({ corridor: { positions: pos(t.pts), width: t.w + 8, material: COL.shoulder.withAlpha(0.9), zIndex: 1, cornerType: Cesium.CornerType.ROUNDED, classificationType: Cesium.ClassificationType.TERRAIN } });
       E.add({ corridor: { positions: pos(t.pts), width: t.w, material: COL.taxi, zIndex: 2, cornerType: Cesium.CornerType.ROUNDED, classificationType: Cesium.ClassificationType.TERRAIN } });
       E.add({ corridor: { positions: pos(t.pts), width: 0.5, material: COL.yellow, zIndex: 5, classificationType: Cesium.ClassificationType.TERRAIN } });
@@ -183,7 +217,17 @@ export class AirportRenderer {
     }
     // stand markings: lead-in line to the nose stop bar, red safety lines between stands
     const red = C.fromCssColorString('#c8372d');
-    for (const s of L.stands) {
+    if (L.gn) {
+      const yel = Cesium.ColorGeometryInstanceAttribute.fromColor(COL.yellow), inst = [];
+      for (const s of L.stands) {
+        const stop = s.stop, f = [Math.sin(s.hdg), Math.cos(s.hdg)], l = [-f[1], f[0]];
+        const P = (fw, lat) => [stop[0] + f[0] * fw + l[0] * lat, stop[1] + f[1] * fw + l[1] * lat];
+        const depth = Math.max(8, Math.min(60, Math.hypot(s.lead[0] - stop[0], s.lead[1] - stop[1])));
+        inst.push(corridorInstance(pos([P(-depth, 0), stop]), 0.45, yel), corridorInstance(pos([P(0, -3), P(0, 3)]), 0.9, yel));
+      }
+      const ok = inst.filter(Boolean);
+      if (ok.length) (rec.paint ??= []).push(ok);
+    } else for (const s of L.stands) {
       const stop = s.stop || s.p, f = [Math.sin(s.hdg), Math.cos(s.hdg)], l = [-f[1], f[0]];
       const P = (fw, lat) => [stop[0] + f[0] * fw + l[0] * lat, stop[1] + f[1] * fw + l[1] * lat];
       const depth = Math.hypot(s.lead[0] - stop[0], s.lead[1] - stop[1]);
@@ -191,11 +235,13 @@ export class AirportRenderer {
       E.add({ corridor: { positions: pos([P(0, -3), P(0, 3)]), width: 0.9, material: COL.yellow, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
       if (L.size < 2) for (const side of [-1, 1]) E.add({ corridor: { positions: pos([P(1, side * s.width / 2), P(-Math.min(depth * 0.7, 80), side * s.width / 2)]), width: 0.3, material: red, zIndex: 6, classificationType: Cesium.ClassificationType.TERRAIN } });
     }
-    // buildings and jet bridges: one generated model per airport
-    this.loadModels(rec);
+    // buildings and jet bridges: one generated model per airport (real layouts rely on the
+    // OpenStreetMap buildings instead)
+    if (!L.gn) this.loadModels(rec);
     // paint goes on top of the entity ground geometry: add once those are ready
     const addPaint = () => {
       for (const inst of rec.paint || []) {
+        if (!inst.length) continue; // an empty batch has no extent and stops the renderer
         const prim = new Cesium.GroundPrimitive({ geometryInstances: inst, appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }), classificationType: Cesium.ClassificationType.TERRAIN, asynchronous: true });
         (rec.prims ??= []).push(this.scene.groundPrimitives.add(prim));
       }
@@ -286,6 +332,16 @@ export class AirportRenderer {
     // taxiway edge lights (blue) on the main taxiway
     for (const t of L.taxiways) {
       if (L.size === 2) break;
+      if (t.gn) {
+        // real networks: blue edge lights along every leg, sparser
+        for (let i = 0; i < t.pts.length - 1; i++) {
+          const a = t.pts[i], b = t.pts[i + 1], d = Math.hypot(b[0] - a[0], b[1] - a[1]);
+          if (d < 1) continue;
+          const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d], n = [-u[1], u[0]];
+          for (let s = 0; s < d; s += 60) for (const k of [-1, 1]) add(a[0] + u[0] * s + n[0] * k * (t.w / 2 + 1), a[1] + u[1] * s + n[1] * k * (t.w / 2 + 1), Bl, 5, 'taxi');
+        }
+        continue;
+      }
       const [a, b] = [t.pts[0], t.pts[t.pts.length - 1]];
       const d = Math.hypot(b[0] - a[0], b[1] - a[1]);
       const u = [(b[0] - a[0]) / d, (b[1] - a[1]) / d], n = [-u[1], u[0]];
@@ -343,6 +399,7 @@ export class AirportRenderer {
         const tt = Math.max(0, Math.min(1, ((p[0] - a[0]) * ab[0] + (p[1] - a[1]) * ab[1]) / l2));
         if (Math.hypot(p[0] - a[0] - ab[0] * tt, p[1] - a[1] - ab[1] * tt) < t.w / 2 + 4) return 'paved';
       }
+      for (const q of L.pads || []) if (Math.hypot(p[0] - q.c[0], p[1] - q.c[1]) < q.r) return 'paved';
       for (const a of L.aprons) { const d = [p[0] - a.rect.c[0], p[1] - a.rect.c[1]]; if (Math.abs(d[0] * a.rect.u[0] + d[1] * a.rect.u[1]) <= a.rect.hl && Math.abs(d[0] * a.rect.n[0] + d[1] * a.rect.n[1]) <= a.rect.hw) return 'paved'; }
     }
     return 'grass';

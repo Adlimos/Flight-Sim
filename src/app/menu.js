@@ -6,16 +6,18 @@ import { IMAGERY, TERRAIN } from '../world/globe.js';
 import { BINDINGS } from './input.js';
 import { DEG, FT, NM, distance } from '../sim/math.js';
 const STAND_KIND = { B: 'light aircraft', C: 'narrow-body', E: 'wide-body', F: 'A380 size' };
+const standSize = s => s.maxSpan <= 30 ? 'small' : s.maxSpan < 52 ? 'narrow-body' : s.maxSpan <= 66 ? 'wide-body' : 'A380 size';
 import { suggestCruise } from './route.js';
 import { WorldMap } from './worldMap.js';
+import { StandMap } from './standMap.js';
 import { customModelInfo, importCustomModel, removeCustomModel, shippedModelInfo, useShippedModel } from '../models/customModels.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmtWind = w => w.windKt < 1 ? 'Calm' : `${String(Math.round(w.windDir)).padStart(3, '0')}° at ${w.windKt} kt${w.gustKt ? `, gusts ${w.windKt + w.gustKt}` : ''}`;
 
 export class Menu {
-  constructor(root, { db, settings, layoutOf, onChange, onFly, onSave, onMapSettings }) {
-    Object.assign(this, { root, db, S: settings, layoutOf, onChange, onFly, onSave, onMapSettings });
+  constructor(root, { db, settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings }) {
+    Object.assign(this, { root, db, S: settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings });
     this.tab = 'aircraft';
     this.el = document.createElement('div');
     this.el.className = 'menu';
@@ -23,7 +25,8 @@ export class Menu {
     this.render();
   }
   show(inFlight = false) { this.inFlight = inFlight; this.el.style.display = ''; this.render(); }
-  hide() { this.world?.close(); this.el.style.display = 'none'; }
+  hide() { this.world?.close(); this.closeStandMap(); this.el.style.display = 'none'; }
+  closeStandMap() { const m = this.standMap; this.standMap = null; if (m) { m.onClose = null; m.close(); } }
   get visible() { return this.el.style.display !== 'none'; }
   changed(what) { this.onSave(); this.onChange?.(what); this.renderStrips(); }
 
@@ -61,6 +64,7 @@ export class Menu {
       this.tab = b.dataset.tab;
       // the world map stays open between departure and destination, and follows the tab
       if (this.world) { if (this.tab === 'departure' || this.tab === 'destination') this.world.setField(this.tab === 'departure' ? 'airport' : 'dest'); else this.world.close(); }
+      if (this.tab !== 'departure') this.closeStandMap();
       this.renderStrips(); this.renderPane();
     });
   }
@@ -106,13 +110,25 @@ export class Menu {
         f[field] = b.dataset.id;
         if (!isDest) { f.stand = 0; f.runway = ''; } else f.cruiseAlt = 0;
         this.changed(field);
+        if (isDest) { this.routeMapOff = false; if (this.world) this.world.fit(); else this.openWorld(field); }
         list.querySelectorAll('button').forEach(x => x.classList.toggle('sel', x === b));
         this.airportDetail(p.querySelector('.apt-detail'), field);
       });
     };
     input.oninput = show; show();
     p.querySelector('.wm-open').onclick = () => {
-      if (this.world) { this.world.close(); return; }
+      if (this.world) { if (isDest) this.routeMapOff = true; this.world.close(); return; }
+      this.routeMapOff = false;
+      this.openWorld(field);
+    };
+    if (isDest) p.querySelector('.clear-dest').onclick = () => { f.dest = ''; this.changed('dest'); this.world?.close(); this.renderPane(); };
+    // with a destination chosen, the route shows on the world map
+    if (isDest && f.dest && !this.world && !this.routeMapOff) this.openWorld(field);
+    this.airportDetail(p.querySelector('.apt-detail'), field);
+    setTimeout(() => input.focus(), 0);
+  }
+  openWorld(field) {
+      this.closeStandMap();
       this.world = new WorldMap(this.el, {
         db: this.db, S: this.S, field,
         onPick: id => {
@@ -120,15 +136,49 @@ export class Menu {
           this.S.flight[fl] = id;
           if (fl === 'airport') { this.S.flight.stand = 0; this.S.flight.runway = ''; } else this.S.flight.cruiseAlt = 0;
           this.changed(fl);
+          if (fl === 'dest') this.world.fit();
           if (this.tab === 'departure' || this.tab === 'destination') this.renderPane();
         },
-        onClose: () => { this.world = null; const b = this.el.querySelector('.wm-open'); if (b) { b.textContent = 'Choose on the world map'; b.setAttribute('aria-pressed', 'false'); } },
+        onClose: () => { this.world = null; const b = this.el.querySelector('.wm-open'); if (b) { b.textContent = 'Choose on the world map'; b.setAttribute('aria-pressed', 'false'); } const d = this.el.querySelector('.apt-detail'); if (d && this.tab === 'departure') this.airportDetail(d, 'airport'); },
       });
-      const b = p.querySelector('.wm-open'); b.textContent = 'Hide the world map'; b.setAttribute('aria-pressed', 'true');
+      const b = this.el.querySelector('.wm-open'); if (b) { b.textContent = 'Hide the world map'; b.setAttribute('aria-pressed', 'true'); }
+  }
+  // the stands as a list you can filter; hovering one shows it on the stand map, which opens with it
+  standList(opts, L, apt) {
+    const f = this.S.flight, ac = byId(f.aircraft);
+    if (!L.stands.length) { opts.innerHTML = '<p>This airport has no parking stands. You will start at the runway hold.</p>'; this.closeStandMap(); return; }
+    const many = L.stands.length > 10;
+    opts.innerHTML = `<div class="stand-head"><span>${L.gn ? `${L.stands.length} real stands` : `${L.stands.length} stands (generated layout)`}</span>${many ? '<input type="search" class="stand-filter" placeholder="Find a stand or airline" aria-label="Find a stand">' : ''}<button class="link sm-toggle"></button></div><ul class="stand-list" role="listbox" aria-label="Parking stands"></ul>`;
+    const list = opts.querySelector('.stand-list'), filt = opts.querySelector('.stand-filter'), tog = opts.querySelector('.sm-toggle');
+    const fits = s => ac.b <= (s.maxSpan ?? 36) + 0.01;
+    const draw = () => {
+      const q = (filt?.value || '').trim().toUpperCase();
+      const rows = L.stands.map((s, i) => [s, i]).filter(([s]) => !q || s.name.toUpperCase().includes(q) || (s.airlines || []).some(a => a.includes(q)) || (s.kind || '').toUpperCase().includes(q));
+      list.innerHTML = rows.map(([s, i]) => `<li><button data-i="${i}" role="option" aria-selected="${i === +f.stand}" class="${i === +f.stand ? 'sel' : ''} ${fits(s) ? '' : 'small'}"><b>${esc(s.name)}</b><span>${esc(s.kind ? s.kind[0].toUpperCase() + s.kind.slice(1) : 'Stand')} · ${standSize(s)}${s.airlines?.length ? ' · ' + esc(s.airlines.slice(0, 4).join(' ')) : ''}</span><small>${fits(s) ? '' : 'Too small'}</small></button></li>`).join('') || '<li class="empty">No stands match.</li>';
+      list.querySelectorAll('button').forEach(b => {
+        b.onclick = () => pick(+b.dataset.i, false);
+        b.onmouseenter = b.onfocus = () => this.standMap?.highlight(+b.dataset.i);
+      });
     };
-    if (isDest) p.querySelector('.clear-dest').onclick = () => { f.dest = ''; this.changed('dest'); this.renderPane(); };
-    this.airportDetail(p.querySelector('.apt-detail'), field);
-    setTimeout(() => input.focus(), 0);
+    const pick = (i, fromMap) => {
+      f.stand = i; this.changed('stand');
+      list.querySelectorAll('button').forEach(x => { const on = +x.dataset.i === i; x.classList.toggle('sel', on); x.setAttribute('aria-selected', on); });
+      if (fromMap) list.querySelector(`[data-i="${i}"]`)?.scrollIntoView({ block: 'nearest' });
+    };
+    list.onmouseleave = () => this.standMap?.highlight(null);
+    if (filt) filt.oninput = draw;
+    const label = () => { tog.textContent = this.standMap ? 'Hide the map' : 'Show on the map'; };
+    tog.onclick = () => { if (this.standMap) { this.standMapOff = true; this.closeStandMap(); } else { this.standMapOff = false; open(); } label(); };
+    const open = () => {
+      this.closeStandMap();
+      if (this.world) return;
+      this.standMap = new StandMap(this.el, { L, spec: ac, selected: () => +f.stand, onPick: i => pick(i, true), onClose: () => { this.standMap = null; this.standMapOff = true; label(); } });
+    };
+    draw();
+    if (!this.standMapOff && (!this.standMap || this.standMap.L !== L)) open();
+    else if (this.standMap) this.standMap.setSpec(ac);
+    label();
+    list.querySelector('.sel')?.scrollIntoView({ block: 'nearest' });
   }
   airportDetail(el, field) {
     const f = this.S.flight, apt = this.db.get(f[field]);
@@ -144,6 +194,13 @@ export class Menu {
       el.querySelector('.cruise').onchange = e => { f.cruiseAlt = +e.target.value; this.changed('cruise'); };
       return;
     }
+    // the real stands may still be loading
+    const token = this.detailTok = (this.detailTok || 0) + 1;
+    if (this.prepareLayout && !this.prepared?.has(apt.ident)) {
+      el.innerHTML = `<div class="detail"><h3>${esc(apt.name)}</h3><p>Loading the airport's stands…</p></div>`;
+      this.prepareLayout(apt).then(() => { (this.prepared ??= new Set()).add(apt.ident); if (token === this.detailTok && el.isConnected) this.airportDetail(el, field); });
+      return;
+    }
     const L = this.layoutOf(apt);
     el.innerHTML = `<div class="detail"><h3>${esc(apt.name)}</h3><p>${esc(apt.city)} · elevation ${apt.elev} ft · ${apt.runways.length} runway${apt.runways.length === 1 ? '' : 's'}${apt.freq?.TWR ? ' · tower ' + apt.freq.TWR.toFixed(3) : ''}</p>
       <fieldset class="seg"><legend>Start</legend>
@@ -152,10 +209,10 @@ export class Menu {
       <div class="spawn-opts"></div></div>`;
     const opts = el.querySelector('.spawn-opts');
     const draw = () => {
-      if (f.spawn === 'stand') opts.innerHTML = L.stands.length ? `<label>Parking <select class="stand">${L.stands.map((s, i) => { const fits = byId(f.aircraft).b <= (s.maxSpan ?? 36) + 0.01; return `<option value="${i}" ${i === +f.stand ? 'selected' : ''}>${esc(s.name)} · ${STAND_KIND[s.cls] || 'stand'}${fits ? '' : ' (too small)'}</option>`; }).join('')}</select></label>` : '<p>This airport has no parking stands. You will start at the runway hold.</p>';
+      if (f.spawn !== 'stand') this.closeStandMap();
+      if (f.spawn === 'stand') { this.standList(opts, L, apt); }
       else if (f.spawn === 'runway' || f.spawn === 'approach') opts.innerHTML = `<label>Runway <select class="rw"><option value="">Into the wind</option>${rwList}</select></label>${f.spawn === 'approach' ? `<label>Distance <input type="range" min="3" max="25" step="1" value="${f.approachNm}" class="nm"><output>${f.approachNm} nm</output></label>` : ''}`;
       else opts.innerHTML = `<label>Altitude <input type="range" min="1500" max="${byId(f.aircraft).speeds.ceiling}" step="500" value="${f.airAltFt}" class="alt"><output>${f.airAltFt.toLocaleString()} ft</output></label>`;
-      opts.querySelector('.stand')?.addEventListener('change', e => { f.stand = +e.target.value; this.changed('stand'); });
       opts.querySelector('.rw')?.addEventListener('change', e => { f.runway = e.target.value; this.changed('runway'); });
       const nm = opts.querySelector('.nm'); if (nm) nm.oninput = e => { f.approachNm = +e.target.value; nm.nextElementSibling.textContent = f.approachNm + ' nm'; this.changed('nm'); };
       const al = opts.querySelector('.alt'); if (al) al.oninput = e => { f.airAltFt = +e.target.value; al.nextElementSibling.textContent = f.airAltFt.toLocaleString() + ' ft'; this.changed('alt'); };

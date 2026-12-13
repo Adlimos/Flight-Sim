@@ -616,3 +616,25 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .worldmap > .close:hover { color: var(--ink); }
 @media (max-width: 1400px) { .worldmap { left: 372px; } }
 @media (max-width: 900px) { .worldmap { position: fixed; inset: 8px; z-index: 40; } }
+
+/* stand picker: filterable list beside the gate map */
+.stand-head { display: flex; align-items: center; gap: 10px; margin: 6px 0; flex-wrap: wrap; }
+.stand-head > span { color: var(--ink-2); font-size: .9rem; }
+.stand-head .stand-filter { flex: 1; min-width: 140px; background: var(--panel-2); border: 1px solid var(--edge); border-radius: 4px; padding: 5px 8px; color: var(--ink); }
+.stand-head .link { margin-left: auto; }
+.stand-list { list-style: none; margin: 0 0 8px; padding: 0; max-height: 30vh; overflow-y: auto; border: 1px solid var(--edge); border-radius: 6px; background: var(--panel-2); }
+.stand-list button { width: 100%; display: grid; grid-template-columns: 64px 1fr auto; align-items: center; gap: 8px; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--panel); padding: 6px 10px; }
+.stand-list button:hover, .stand-list button:focus-visible { background: var(--panel); }
+.stand-list button.sel { background: #2e2a3a; box-shadow: inset 3px 0 0 var(--magenta); }
+.stand-list button.small b, .stand-list button.small span { color: var(--ink-3); }
+.stand-list b { font-family: var(--cond); font-size: 1.08rem; }
+.stand-list span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); font-size: .88rem; }
+.stand-list small { color: var(--amber); font-size: .8rem; }
+.stand-list .empty { padding: 12px; color: var(--ink-2); }
+.standmap .sm-legend { position: absolute; right: 12px; bottom: 26px; display: flex; gap: 12px; padding: 6px 10px; background: rgba(20, 29, 37, .88); border: 1px solid var(--edge); border-radius: 4px; font-size: .82rem; color: var(--ink-2); }
+.standmap .sm-legend span { display: flex; align-items: center; gap: 6px; }
+.standmap .sm-legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+.standmap .sm-legend i.ok { background: #ffd65a; }
+.standmap .sm-legend i.no { background: #8c949b; }
+.standmap .sm-legend i.sel { border: 2px solid var(--magenta); width: 8px; height: 8px; }
+.worldmap .wm-tip .warn { color: var(--amber); }

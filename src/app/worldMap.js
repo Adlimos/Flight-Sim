@@ -3,6 +3,7 @@
 import { BASES, drawTiles, tileEpoch, mx, my } from './mapPanel.js';
 import { drawWorldBase } from './worldBase.js';
 import { NM, distance } from '../sim/math.js';
+import { buildRoute } from './route.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const CYAN = '#36c5e0', MAGENTA = '#e05ae0';
@@ -165,10 +166,11 @@ export class WorldMap {
     };
     g.textBaseline = 'middle'; g.lineJoin = 'round';
     // route first, so the airports sit on top of it
-    if (dep && dest) {
+    const route = dep && dest ? this.route(dep, dest) : [];
+    if (route.length > 1) {
       g.strokeStyle = MAGENTA; g.lineWidth = 2.5; g.beginPath();
       let prev = null;
-      for (const [la, lo] of greatCircle(dep, dest)) {
+      for (let i = 1; i < route.length; i++) for (const [la, lo] of greatCircle(route[i - 1], route[i], 24)) {
         const p = this.P(la, lo, W, H);
         if (!prev || Math.abs(p[0] - prev[0]) > W / 2) g.moveTo(...p); else g.lineTo(...p);
         prev = p;
@@ -191,6 +193,15 @@ export class WorldMap {
       if (x < 0 || y < 0 || x > W || y > H) continue;
       label(this.zoom >= 7 ? `${a.ident} ${a.city || ''}`.trim() : a.ident, x, y, a.type === 0 ? '#dce8f5' : '#b4c1cc', `${a.type === 0 ? 600 : 500} 12px "Barlow Condensed", sans-serif`);
     }
+    // the VORs the route flies over
+    for (const w of route) {
+      if (w.kind !== 'vor') continue;
+      const [x, y] = this.P(w.lat, w.lon, W, H);
+      if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+      g.fillStyle = 'rgba(14,21,28,.9)'; g.strokeStyle = MAGENTA; g.lineWidth = 2;
+      g.beginPath(); for (let k = 0; k < 6; k++) { const t = k * Math.PI / 3; g[k ? 'lineTo' : 'moveTo'](x + 5 * Math.cos(t), y + 5 * Math.sin(t)); } g.closePath(); g.fill(); g.stroke();
+      if (this.zoom >= 3.5) label(w.ident, x, y, '#f0b4f0', '600 12px "Barlow Condensed", sans-serif');
+    }
     // departure, destination and the hovered airport
     const mark = (a, col, text) => {
       const [x, y] = this.P(a.lat, a.lon, W, H);
@@ -207,6 +218,16 @@ export class WorldMap {
     }
     if (dest) mark(dest, MAGENTA, dep ? `${dest.ident}  ${Math.round(distance(dep.lat, dep.lon, dest.lat, dest.lon) / NM).toLocaleString()} nm` : dest.ident);
     if (dep) mark(dep, CYAN, dep.ident);
+  }
+  // the planned route between the two airports: the same VORs the flight plan will use
+  route(dep, dest) {
+    const k = dep.ident + '>' + dest.ident;
+    if (this.routeKey !== k) {
+      this.routeKey = k;
+      try { this.routeWps = buildRoute(this.db, { speeds: {} }, { origin: dep, dest, cruiseAlt: 10000 }).waypoints; }
+      catch { this.routeWps = [dep, dest]; }
+    }
+    return this.routeWps;
   }
   close() {
     if (this.closed) return;
