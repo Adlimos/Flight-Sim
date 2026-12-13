@@ -88,6 +88,10 @@ export class Audio {
     const stall = fm.stallWarn && !paused;
     if (stall && !this.stallOn) { this.stallOn = true; this.stallTimer = setInterval(() => this.beep(s.L > 20 ? 600 : 2400, 0.12, s.L > 20 ? 'square' : 'sine', 0.12), s.L > 20 ? 250 : 180); }
     if (!stall && this.stallOn) { this.stallOn = false; clearInterval(this.stallTimer); }
+    // overspeed clacker
+    const os = sim.overspeed && !paused;
+    if (os && !this.osOn) { this.osOn = true; this.osTimer = setInterval(() => this.beep(1300, 0.04, 'square', 0.1), 90); }
+    if (!os && this.osOn) { this.osOn = false; clearInterval(this.osTimer); }
     // radio-altitude callouts on approach (airliners)
     const ra = fm.agl / FT;
     if (!fm.onGround && fm.vs < -1 && s.L > 15 && !paused) {

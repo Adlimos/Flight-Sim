@@ -67,7 +67,8 @@ function run(def) {
   inp.roll = 0; for (let i = 0; i < 240; i++) { frame(); inp.roll = clamp(-fm.roll / DEG * 0.05 - fm.w[0] * 0.5, -1, 1); }
   // stall test: wings level, idle, autopilot holds altitude until the wing stalls (or protections stop it)
   ap.engage(true); ap.athr = false; ap.lat = 'HDG'; ap.hdg = Math.round(fm.heading / DEG + 360) % 360; ap.vert = 'ALT'; ap.alt = Math.round(fm.alt / FT);
-  for (let i = 0; i < 600; i++) frame();
+  // let the autopilot recover from the roll test (it can leave the aircraft diving) before idling
+  for (let i = 0; i < 1800; i++) frame();
   fm.engines.forEach(e => e.throttle = 0);
   let vstall = null, minIas = 999;
   for (let i = 0; i < 60 * 150 && !fm.crashed; i++) {

@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "test:fdm": "node scripts/fdm-test.mjs",
     "test:spawn": "node scripts/spawn-test.mjs",
+    "test:handling": "node scripts/handling-test.mjs",
     "data": "node scripts/build-data.mjs"
   },
   "repository": {

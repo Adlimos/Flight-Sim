@@ -31,6 +31,9 @@ function make(s) {
   const ae = a.aero;
   ae.CLa ??= 5.2; ae.e ??= 0.8; ae.AR = b * b / a.S; ae.K = 1 / (Math.PI * ae.e * ae.AR);
   ae.alphaStall ??= ((ae.CLmax - ae.CL0) / ae.CLa) / DEG;
+  // stall warning: fraction of CLmax short of the stall (stick shaker ~7% above VS; a light
+  // aircraft's horn sounds 5-10 kt early)
+  ae.stallWarn ??= a.mass.mtow < 6000 ? 0.2 : 0.13;
   ae.Cmq ??= -20; ae.Cma ??= -1.0; ae.Cmp ??= 0.6; ae.Cmtrim ??= 0.35;
   ae.Clb ??= -0.1; ae.Clp ??= -0.45; ae.Clr ??= 0.1; ae.Clc ??= 0.08;
   ae.Cnb ??= 0.12; ae.Cnr ??= -0.18; ae.Cnp ??= -0.03; ae.Cnc ??= 0.07; ae.Cnda ??= -0.006;
@@ -58,10 +61,10 @@ export const AIRCRAFT = [
       Clb: -0.09, Clp: -0.47, Clr: 0.096, Clc: 0.062, Cnb: 0.065, Cnr: -0.099, Cnc: 0.032, CYb: -0.39, CYc: 0.06, CDgear: 0, mcrit: 0.6 },
     flaps: [{ l: 'UP', deg: 0, dCL: 0, dCD: 0 }, { l: '10°', deg: 10, dCL: 0.25, dCD: 0.006 }, { l: '20°', deg: 20, dCL: 0.45, dCD: 0.02 }, { l: '30°', deg: 30, dCL: 0.62, dCD: 0.045 }],
     vfe: [999, 110, 85, 85],
-    engines: { type: 'piston', count: 1, power: 134000, propDia: 1.93, pos: [[1.9, 0, 0.05]], tsfc: 0.08 / 1000 / 3600 * 1000, idle: 0.07 },
-    gear: { retract: false, stroke: 0.18, wheelR: 0.25, legs: [{ name: 'nose', x: 1.35, y: 0, z: 1.25, steer: true, steerMax: 30 }, { name: 'L', x: -0.3, y: -1.27, z: 1.25, brake: 'L' }, { name: 'R', x: -0.3, y: 1.27, z: 1.25, brake: 'R' }] },
+    engines: { type: 'piston', count: 1, power: 134000, propDia: 1.93, pos: [[1.9, 0, 0.05]], tsfc: 0.08 / 1000 / 3600 * 1000, idle: 0.015 },
+    gear: { retract: false, stroke: 0.18, wheelR: 0.25, legs: [{ name: 'nose', x: 1.2, y: 0, z: 1.25, steer: true, steerMax: 30 }, { name: 'L', x: -0.45, y: -1.27, z: 1.25, brake: 'L' }, { name: 'R', x: -0.45, y: 1.27, z: 1.25, brake: 'R' }] },
     body: [[-4.6, 0, -0.1, 'tail'], [0, -5.5, -0.9, 'wing'], [0, 5.5, -0.9, 'wing'], [2.3, 0, 0.95, 'prop']],
-    speeds: { vs: 48, vr: 55, vx: 62, vy: 74, vref: 65, cruise: 122, vne: 163, vno: 129, cruiseAlt: 6500, ceiling: 14000, refV: 55, refRho: 1.1 },
+    speeds: { toFlaps: 1, vs: 48, vr: 55, vx: 62, vy: 74, vref: 65, cruise: 122, vne: 163, vno: 129, cruiseAlt: 6500, ceiling: 14000, refV: 55, refRho: 1.1 },
     eye: [0.6, -0.28, -0.55],
     sound: 'piston',
     model: {
@@ -82,10 +85,10 @@ export const AIRCRAFT = [
     aero: { CL0: 0.0, CLa: 5.0, CLmax: 1.35, CD0: 0.026, e: 0.78, Cma: -0.55, Cmq: -11, Cmp: 1.0, Cmtrim: 0.25,
       Clb: -0.04, Clp: -0.5, Clr: 0.06, Clc: 0.22, Cnb: 0.08, Cnr: -0.12, Cnc: 0.06, CYb: -0.5, CYc: 0.1, CDgear: 0, mcrit: 0.6 },
     flaps: [{ l: '—', deg: 0, dCL: 0, dCD: 0 }], vfe: [999],
-    engines: { type: 'piston', count: 1, power: 235000, propDia: 1.9, pos: [[1.75, 0, 0]], tsfc: 0.09 / 3600, idle: 0.06 },
+    engines: { type: 'piston', count: 1, power: 235000, propDia: 1.9, pos: [[1.75, 0, 0]], tsfc: 0.09 / 3600, idle: 0.015 },
     gear: { retract: false, stroke: 0.16, wheelR: 0.24, legs: [{ name: 'L', x: 0.55, y: -0.9, z: 1.12, brake: 'L' }, { name: 'R', x: 0.55, y: 0.9, z: 1.12, brake: 'R' }, { name: 'tail', x: -4.4, y: 0, z: 0.28, steer: true, steerMax: 25, r: 0.08 }] },
     body: [[1.9, 0, 0.88, 'prop'], [0, -3.75, 0.05, 'wing'], [0, 3.75, 0.05, 'wing']],
-    speeds: { vs: 55, vr: 60, vy: 90, vref: 75, cruise: 170, vne: 219, vno: 170, cruiseAlt: 4500, ceiling: 16000, refV: 70, refRho: 1.15 },
+    speeds: { toFlaps: 0, vs: 55, vr: 60, vy: 90, vref: 75, cruise: 170, vne: 219, vno: 170, cruiseAlt: 4500, ceiling: 16000, refV: 70, refRho: 1.15 },
     eye: [-0.6, 0, -0.62],
     sound: 'piston',
     model: {
@@ -106,10 +109,10 @@ export const AIRCRAFT = [
     aero: { CL0: 0.3, CLa: 5.0, CLmax: 1.55, CD0: 0.022, e: 0.78, Cma: -0.95, Cmq: -18, Cmp: 0.7, Clc: 0.07, Cnc: 0.06, CDgear: 0.018, mcrit: 0.68 },
     flaps: [{ l: 'UP', deg: 0, dCL: 0, dCD: 0 }, { l: 'APPR', deg: 14, dCL: 0.35, dCD: 0.012 }, { l: 'DOWN', deg: 35, dCL: 0.75, dCD: 0.045 }],
     vfe: [999, 202, 158],
-    engines: { type: 'turboprop', count: 2, power: 783000, propDia: 2.67, pos: [[2.6, -2.75, 0.25], [2.6, 2.75, 0.25]], tsfc: 0.32 / 1000 / 3600 * 1000, idle: 0.08 },
+    engines: { type: 'turboprop', count: 2, power: 783000, propDia: 2.67, pos: [[2.6, -2.75, 0.25], [2.6, 2.75, 0.25]], tsfc: 0.32 / 1000 / 3600 * 1000, idle: 0.03 },
     gear: { retract: true, stroke: 0.25, wheelR: 0.33, legs: [{ name: 'nose', x: 4.6, y: 0, z: 1.75, steer: true, steerMax: 45 }, { name: 'L', x: -0.4, y: -2.6, z: 1.75, brake: 'L' }, { name: 'R', x: -0.4, y: 2.6, z: 1.75, brake: 'R' }] },
     body: [[-7.0, 0, 0.6, 'tail'], [0, -8.8, -0.1, 'wing'], [0, 8.8, -0.1, 'wing']],
-    speeds: { vs: 81, vr: 95, v2: 110, vy: 140, vref: 105, cruise: 300, vmo: 263, mmo: 0.58, cruiseAlt: 27000, ceiling: 35000 },
+    speeds: { toFlaps: 1, vs: 81, vr: 95, v2: 110, vy: 140, vref: 105, cruise: 300, vmo: 263, mmo: 0.58, cruiseAlt: 27000, ceiling: 35000 },
     eye: [5.1, -0.4, -0.35],
     sound: 'turboprop',
     model: {
@@ -130,10 +133,10 @@ export const AIRCRAFT = [
     aero: { CL0: 0.32, CLa: 5.3, CLmax: 1.6, CD0: 0.026, e: 0.82, Cma: -1.0, Cmq: -20, Cmp: 0.65, Clc: 0.07, Cnc: 0.06, CDgear: 0.017, mcrit: 0.68 },
     flaps: [{ l: '0', deg: 0, dCL: 0, dCD: 0 }, { l: '15', deg: 15, dCL: 0.45, dCD: 0.015 }, { l: '30', deg: 30, dCL: 0.85, dCD: 0.045 }],
     vfe: [999, 185, 150],
-    engines: { type: 'turboprop', count: 2, power: 2051000, propDia: 3.93, pos: [[3.2, -4.1, -1.3], [3.2, 4.1, -1.3]], tsfc: 0.3 / 1000 / 3600 * 1000, idle: 0.07 },
+    engines: { type: 'turboprop', count: 2, power: 2051000, propDia: 3.93, pos: [[3.2, -4.1, -1.3], [3.2, 4.1, -1.3]], tsfc: 0.3 / 1000 / 3600 * 1000, idle: 0.03 },
     gear: { retract: true, stroke: 0.3, wheelR: 0.45, legs: [{ name: 'nose', x: 10.0, y: 0, z: 2.3, steer: true, steerMax: 60 }, { name: 'L', x: -0.6, y: -2.05, z: 2.3, brake: 'L' }, { name: 'R', x: -0.6, y: 2.05, z: 2.3, brake: 'R' }] },
     body: [[-13.0, 0, 0.3, 'tail'], [0, -13.5, -1.9, 'wing'], [0, 13.5, -1.9, 'wing']],
-    speeds: { vs: 95, vr: 107, v2: 115, vy: 160, vref: 113, cruise: 275, vmo: 250, mmo: 0.55, cruiseAlt: 21000, ceiling: 25000 },
+    speeds: { toFlaps: 1, vs: 95, vr: 107, v2: 115, vy: 160, vref: 113, cruise: 275, vmo: 250, mmo: 0.55, cruiseAlt: 21000, ceiling: 25000 },
     eye: [11.3, -0.55, -0.6],
     sound: 'turboprop',
     model: {
@@ -157,7 +160,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 2, thrust: 63200, pos: [[2.5, -4.3, 1.4], [2.5, 4.3, 1.4]], tsfc: 1.75e-5, idleN1: 22, bypass: 'high' },
     gear: { retract: true, stroke: 0.32, wheelR: 0.5, legs: [{ name: 'nose', x: 10.8, y: 0, z: 3.0, steer: true, steerMax: 70 }, { name: 'L', x: -1.0, y: -2.9, z: 3.0, brake: 'L' }, { name: 'R', x: -1.0, y: 2.9, z: 3.0, brake: 'R' }] },
     body: [[-14.5, 0, 0.25, 'tail'], [0.5, -13.0, 0.4, 'wing'], [0.5, 13.0, 0.4, 'wing'], [2.8, -4.3, 2.4, 'engine'], [2.8, 4.3, 2.4, 'engine']],
-    speeds: { vs: 110, vr: 135, v2: 140, vref: 128, cruise: 450, vmo: 320, mmo: 0.82, cruiseAlt: 35000, ceiling: 41000 },
+    speeds: { toFlaps: 2, vs: 110, vr: 135, v2: 140, vref: 128, cruise: 450, vmo: 320, mmo: 0.82, cruiseAlt: 35000, ceiling: 41000 },
     eye: [13.0, -0.5, -0.5],
     sound: 'jet',
     model: {
@@ -181,7 +184,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 2, thrust: 120600, pos: [[2.6, -5.75, 1.75], [2.6, 5.75, 1.75]], tsfc: 1.35e-5, idleN1: 19, bypass: 'high' },
     gear: { retract: true, stroke: 0.4, wheelR: 0.57, legs: [{ name: 'nose', x: 11.5, y: 0, z: 3.65, steer: true, steerMax: 75 }, { name: 'L', x: -1.1, y: -3.8, z: 3.65, brake: 'L' }, { name: 'R', x: -1.1, y: 3.8, z: 3.65, brake: 'R' }] },
     body: [[-15.0, 0, 0.85, 'tail'], [0, -17.9, 0.0, 'wing'], [0, 17.9, 0.0, 'wing'], [2.6, -5.75, 2.95, 'engine'], [2.6, 5.75, 2.95, 'engine']],
-    speeds: { vs: 120, vr: 145, v2: 150, vref: 135, cruise: 450, vmo: 350, mmo: 0.82, cruiseAlt: 36000, ceiling: 39800 },
+    speeds: { toFlaps: 2, vs: 120, vr: 145, v2: 150, vref: 135, cruise: 450, vmo: 350, mmo: 0.82, cruiseAlt: 36000, ceiling: 39800 },
     eye: [15.6, -0.55, -0.45],
     sound: 'jet',
     model: {
@@ -205,7 +208,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 2, thrust: 121400, pos: [[3.5, -4.9, 1.55], [3.5, 4.9, 1.55]], tsfc: 1.5e-5, idleN1: 21, bypass: 'high' },
     gear: { retract: true, stroke: 0.36, wheelR: 0.56, legs: [{ name: 'nose', x: 14.2, y: 0, z: 3.25, steer: true, steerMax: 78 }, { name: 'L', x: -1.1, y: -2.86, z: 3.25, brake: 'L' }, { name: 'R', x: -1.1, y: 2.86, z: 3.25, brake: 'R' }] },
     body: [[-17.0, 0, 0.2, 'tail'], [0, -17.9, 0.2, 'wing'], [0, 17.9, 0.2, 'wing'], [3.5, -4.9, 2.6, 'engine'], [3.5, 4.9, 2.6, 'engine']],
-    speeds: { vs: 120, vr: 148, v2: 155, vref: 142, cruise: 455, vmo: 340, mmo: 0.82, cruiseAlt: 35000, ceiling: 41000 },
+    speeds: { toFlaps: 3, vs: 120, vr: 148, v2: 155, vref: 142, cruise: 455, vmo: 340, mmo: 0.82, cruiseAlt: 35000, ceiling: 41000 },
     eye: [17.4, -0.55, -0.45],
     sound: 'jet',
     model: {
@@ -229,7 +232,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 2, thrust: 320000, pos: [[6.0, -9.7, 2.4], [6.0, 9.7, 2.4]], tsfc: 1.35e-5, idleN1: 20, bypass: 'high' },
     gear: { retract: true, stroke: 0.5, wheelR: 0.65, legs: [{ name: 'nose', x: 23.0, y: 0, z: 4.9, steer: true, steerMax: 70 }, { name: 'L', x: -1.6, y: -4.9, z: 4.9, brake: 'L' }, { name: 'R', x: -1.6, y: 4.9, z: 4.9, brake: 'R' }] },
     body: [[-26.0, 0, 0.6, 'tail'], [0, -30, -0.8, 'wing'], [0, 30, -0.8, 'wing'], [6.0, -9.7, 4.2, 'engine'], [6.0, 9.7, 4.2, 'engine']],
-    speeds: { vs: 125, vr: 155, v2: 162, vref: 145, cruise: 488, vmo: 360, mmo: 0.9, cruiseAlt: 39000, ceiling: 43000 },
+    speeds: { toFlaps: 2, vs: 125, vr: 155, v2: 162, vref: 145, cruise: 488, vmo: 360, mmo: 0.9, cruiseAlt: 39000, ceiling: 43000 },
     eye: [27.7, -0.6, -0.7],
     sound: 'jet',
     model: {
@@ -253,7 +256,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 4, thrust: 252000, pos: [[9.0, -11.9, 2.6], [3.0, -21.0, 1.8], [3.0, 21.0, 1.8], [9.0, 11.9, 2.6]].sort((a, b) => a[1] - b[1]), tsfc: 1.55e-5, idleN1: 22, bypass: 'high' },
     gear: { retract: true, stroke: 0.5, wheelR: 0.62, legs: [{ name: 'nose', x: 25.6, y: 0, z: 5.6, steer: true, steerMax: 70 }, { name: 'WL', x: -0.4, y: -5.5, z: 5.6, brake: 'L' }, { name: 'WR', x: -0.4, y: 5.5, z: 5.6, brake: 'R' }, { name: 'BL', x: -3.6, y: -1.9, z: 5.6, brake: 'L' }, { name: 'BR', x: -3.6, y: 1.9, z: 5.6, brake: 'R' }] },
     body: [[-30, 0, 0.5, 'tail'], [-2, -32, -0.6, 'wing'], [-2, 32, -0.6, 'wing'], [9, -11.9, 4.5, 'engine'], [9, 11.9, 4.5, 'engine']],
-    speeds: { vs: 130, vr: 165, v2: 175, vref: 150, cruise: 490, vmo: 365, mmo: 0.92, cruiseAlt: 35000, ceiling: 45000 },
+    speeds: { toFlaps: 3, vs: 130, vr: 165, v2: 175, vref: 150, cruise: 490, vmo: 365, mmo: 0.92, cruiseAlt: 35000, ceiling: 45000 },
     eye: [31.0, -0.6, -3.2],
     sound: 'jet',
     model: {
@@ -277,7 +280,7 @@ export const AIRCRAFT = [
     engines: { type: 'jet', count: 4, thrust: 310000, pos: [[10.0, -15.4, 2.7], [3.0, -25.7, 1.6], [3.0, 25.7, 1.6], [10.0, 15.4, 2.7]].sort((a, b) => a[1] - b[1]), tsfc: 1.45e-5, idleN1: 20, bypass: 'high' },
     gear: { retract: true, stroke: 0.55, wheelR: 0.7, legs: [{ name: 'nose', x: 27.0, y: 0, z: 6.4, steer: true, steerMax: 70 }, { name: 'WL', x: 0.0, y: -6.0, z: 6.4, brake: 'L' }, { name: 'WR', x: 0.0, y: 6.0, z: 6.4, brake: 'R' }, { name: 'BL', x: -4.0, y: -2.1, z: 6.4, brake: 'L' }, { name: 'BR', x: -4.0, y: 2.1, z: 6.4, brake: 'R' }] },
     body: [[-30, 0, 1.3, 'tail'], [-3, -39.8, -0.8, 'wing'], [-3, 39.8, -0.8, 'wing'], [10, -15.4, 4.8, 'engine'], [10, 15.4, 4.8, 'engine']],
-    speeds: { vs: 125, vr: 160, v2: 165, vref: 140, cruise: 488, vmo: 340, mmo: 0.89, cruiseAlt: 37000, ceiling: 43000 },
+    speeds: { toFlaps: 2, vs: 125, vr: 160, v2: 165, vref: 140, cruise: 488, vmo: 340, mmo: 0.89, cruiseAlt: 37000, ceiling: 43000 },
     eye: [30.0, -0.65, -1.6],
     sound: 'jet',
     model: {
@@ -295,13 +298,13 @@ export const AIRCRAFT = [
     law: 'fighter', autopilot: true, apName: 'Attitude hold', fbwProt: { bank: 360, pitchUp: 90, pitchDn: 90, nzMax: 9, nzMin: -3, alpha: 25 },
     mass: { empty: 8573, payload: 1000, fuel: 3000, mtow: 19187, fuelMax: 3200 },
     S: 27.87, b: 9.96, c: 3.45, L: 15.06, rx: 0.3,
-    aero: { CL0: 0.1, CLa: 4.6, CLmax: 1.7, alphaStall: 30, CD0: 0.019, e: 0.75, Cma: -0.15, Cmq: -5, Cmp: 0.35, Cmtrim: 0.1,
+    aero: { CL0: 0.1, CLa: 4.6, CLmax: 1.7, alphaStall: 30, CD0: 0.019, e: 0.75, Cma: -0.15, Cmq: -5, Cmp: 0.5, Cmtrim: 0.1,
       Clb: -0.05, Clp: -0.35, Clr: 0.05, Clc: 0.12, Cnb: 0.15, Cnr: -0.35, Cnc: 0.05, CYb: -1.0, CYc: 0.1, mcrit: 0.88, wavePeak: 0.028, CDgear: 0.02 },
     flaps: [{ l: 'AUTO', deg: 0, dCL: 0, dCD: 0 }], vfe: [999],
     engines: { type: 'jet', count: 1, thrust: 76300, afterburner: 129000, pos: [[-4, 0, 0.1]], tsfc: 2.2e-5, tsfcAB: 5.5e-5, idleN1: 30, bypass: 'low' },
     gear: { retract: true, stroke: 0.25, wheelR: 0.36, legs: [{ name: 'nose', x: 4.0, y: 0, z: 1.95, steer: true, steerMax: 32 }, { name: 'L', x: -0.8, y: -1.18, z: 1.95, brake: 'L' }, { name: 'R', x: -0.8, y: 1.18, z: 1.95, brake: 'R' }] },
     body: [[-6.8, 0, 0.7, 'tail'], [0, -5.0, 0.2, 'wing'], [0, 5.0, 0.2, 'wing']],
-    speeds: { vs: 130, vr: 150, vref: 145, cruise: 480, vmo: 800, mmo: 2.0, cruiseAlt: 30000, ceiling: 50000, refV: 200 },
+    speeds: { toFlaps: 0, toPitch: 12, toThr: 0.92, vs: 130, vr: 150, vref: 145, cruise: 480, vmo: 800, mmo: 2.0, cruiseAlt: 30000, ceiling: 50000, refV: 200 },
     eye: [3.6, 0, -1.0],
     sound: 'fighter',
     model: {
@@ -316,16 +319,16 @@ export const AIRCRAFT = [
   make({
     id: 'concorde', name: 'Aérospatiale/BAC Concorde', short: 'CONC', category: 'Supersonic',
     desc: 'Mach 2.04 at 60,000 ft. Ogival delta, reheat for take-off and transonic push, droop nose.',
-    law: 'direct', autopilot: true, yawDamper: true, droopNose: true,
+    law: 'direct', autopilot: true, yawDamper: true, droopNose: true, tailless: true,
     mass: { empty: 78700, payload: 11000, fuel: 40000, mtow: 185070, mlw: 111130, fuelMax: 95680 },
     S: 358.25, b: 25.6, c: 17.2, L: 61.66, rx: 0.2, ry: 0.32,
-    aero: { CL0: 0.0, CLa: 3.0, CLmax: 1.2, alphaStall: 23, CD0: 0.0085, e: 0.5, Cma: -0.18, Cmq: -1.8, Cmp: 0.18, Cmtrim: 0.08,
+    aero: { CL0: 0.0, CLa: 3.0, CLmax: 1.2, alphaStall: 23, CD0: 0.0085, e: 0.5, Cma: -0.18, Cmq: -1.8, Cmp: 0.14, Cmtrim: 0.08,
       Clb: -0.06, Clp: -0.15, Clr: 0.03, Clc: 0.06, Cnb: 0.11, Cnr: -0.22, Cnc: 0.035, CYb: -0.55, CYc: 0.06, mcrit: 0.92, wavePeak: 0.013, CDgear: 0.008 },
     flaps: [{ l: '—', deg: 0, dCL: 0, dCD: 0 }], vfe: [999],
     engines: { type: 'jet', count: 4, thrust: 140000, afterburner: 169000, pos: [[-14, -6.2, 1.5], [-14, -3.6, 1.5], [-14, 3.6, 1.5], [-14, 6.2, 1.5]], tsfc: 2.9e-5, tsfcAB: 4.4e-5, idleN1: 30, bypass: 'turbojet' },
     gear: { retract: true, stroke: 0.4, wheelR: 0.58, legs: [{ name: 'nose', x: 18.5, y: 0, z: 6.0, steer: true, steerMax: 60 }, { name: 'L', x: -1.2, y: -3.85, z: 6.4, brake: 'L' }, { name: 'R', x: -1.2, y: 3.85, z: 6.4, brake: 'R' }, { name: 'tailwheel', x: -26.0, y: 0, z: 1.75, r: 0.2, stroke: 0.2, aux: true }] },
     body: [[-29.5, 0, 1.0, 'tail'], [-14, -12.8, 1.3, 'wing'], [-14, 12.8, 1.3, 'wing']],
-    speeds: { vs: 140, vr: 195, v2: 220, vref: 162, cruise: 1150, vmo: 530, mmo: 2.04, cruiseAlt: 55000, ceiling: 60000, refV: 280, refRho: 0.5 },
+    speeds: { toFlaps: 0, toPitch: 13.5, vs: 140, vr: 195, v2: 220, vref: 162, cruise: 1150, vmo: 530, mmo: 2.04, cruiseAlt: 55000, ceiling: 60000, refV: 280, refRho: 0.5 },
     eye: [23.8, -0.45, -0.6],
     sound: 'concorde',
     model: {

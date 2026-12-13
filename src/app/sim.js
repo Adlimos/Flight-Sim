@@ -1,6 +1,7 @@
 // Simulation session: one player aircraft with its flight model, flight controls, autopilot,
 // flight plan and (for the A320 in advanced mode) aircraft systems.
 import { FlightModel } from '../sim/fdm.js';
+import { atmosphere, tasFromCas } from '../sim/atmosphere.js';
 import { FCS } from '../sim/fcs.js';
 import { Autopilot } from '../sim/autopilot.js';
 import { DEG, FT, KT, NM, clamp, approach, qrot, destination, distance, bearing, wrapPi, crossTrack } from '../sim/math.js';
@@ -32,8 +33,8 @@ export class Sim {
     const fm = this.fm, s = this.spec;
     const nf = s.flaps.length - 1;
     if (where.air) {
-      const v = where.air.kias * KT;
-      fm.place({ lat: where.lat, lon: where.lon, alt: where.air.altFt * FT, heading: where.heading, speed: v * (1 + where.air.altFt / 1000 * 0.017), groundH: where.groundH });
+      const v = tasFromCas(where.air.kias * KT, atmosphere(where.air.altFt * FT, this.weather?.isaDev || 0, this.weather?.qnhPa || 101325));
+      fm.place({ lat: where.lat, lon: where.lon, alt: where.air.altFt * FT, heading: where.heading, speed: v, groundH: where.groundH });
       fm.gearLever = where.air.gear ? 1 : 0; fm.gearPos = fm.gearLever;
       fm.flapsLever = where.air.flaps ?? 0; fm.flapPos = fm.flapsLever;
       fm.engines.forEach(e => e.setRunning(true));
@@ -249,7 +250,12 @@ export class Sim {
   }
 
   afterStep() {
-    const fm = this.fm, ap = this.ap;
+    const fm = this.fm, ap = this.ap, sp = this.spec.speeds;
+    // overspeed: above VMO (VNE for light aircraft) or MMO, with a little hysteresis
+    const vmo = (sp.vmo ?? sp.vne ?? 999) * KT, mmo = sp.mmo ?? 9, h = this.overspeed ? 0.995 : 1;
+    const os = !fm.onGround && (fm.ias > vmo * h || fm.mach > mmo * h);
+    if (os && !this.overspeed) this.emit('msg', fm.mach > mmo * h ? `Overspeed: above MMO ${mmo.toFixed(2)}` : `Overspeed: above ${sp.vmo ? 'VMO' : 'VNE'} ${Math.round(vmo / KT)} kt`);
+    this.overspeed = os;
     for (const m of ap.messages.splice(0)) this.emit('msg', m);
     if (ap.disconnectWarn) { ap.disconnectWarn = false; this.emit('sound', 'apoff'); }
     for (const ev of fm.events.splice(0)) {

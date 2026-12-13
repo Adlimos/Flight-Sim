@@ -26,7 +26,7 @@ export class Engine {
     this.running = on; this.master = on; this.ignition = false; this.starter = false;
     this.phase = on ? 'running' : 'off';
     if (this.isJet || this.type === 'turboprop') { this.n2 = on ? 58 + 0.1 : 0; this.n1 = on ? this.idleN1 : 0; }
-    this.pfrac = on ? (this.def.engines.idle ?? 0.07) : 0;
+    this.pfrac = on ? (this.def.engines.idle ?? (this.isJet ? 0.07 : 0.035)) : 0;
     this.egt = on ? 420 : 15;
   }
   autoStart() { this.master = true; this.ignition = true; this.starter = true; }
@@ -119,7 +119,8 @@ export class Engine {
 
   stepProp(dt, atm, mach, V, bleedOk) {
     const tp = this.type === 'turboprop';
-    const idle = this.def.engines.idle ?? 0.07;
+    // idle power fraction (ground idle: fixed-pitch props barely pull, turboprops sit near flat pitch)
+    const idle = this.def.engines.idle ?? 0.035;
     const thr = clamp(this.throttle, 0, 1);
     if (this.phase === 'running' && !this.master) this.phase = 'spooldown';
     if ((this.phase === 'off' || this.phase === 'spooldown') && this.starter) { this.phase = 'crank'; this.crankT = 0; }
@@ -149,8 +150,10 @@ export class Engine {
     const avail = tp ? Math.min(1, 1.3 * Math.pow(atm.sigma, 0.85)) : Math.pow(atm.sigma, 1.1);
     const P = this.power * this.pfrac * avail;
     const A = Math.PI * (this.propDia / 2) ** 2;
-    const Ts = 0.85 * Math.pow(P, 2 / 3) * Math.pow(2 * atm.rho * A, 1 / 3);
-    let T = P > 1 ? 1 / (1 / Math.max(Ts, 1) + V / (0.82 * P)) : 0;
+    // static thrust from momentum theory with a figure of merit (~0.65 for a fixed-pitch climb
+    // prop, ~0.8 for a constant-speed one), blending into propulsive efficiency x power / speed
+    const Ts = (tp ? 0.79 : 0.67) * Math.pow(P, 2 / 3) * Math.pow(2 * atm.rho * A, 1 / 3);
+    let T = P > 1 ? Math.pow(Math.pow(Math.max(Ts, 1), -1.5) + Math.pow(V / (0.82 * P), 1.5), -1 / 1.5) : 0;
     // compressibility of the prop tips past ~M0.6
     if (mach > 0.55) T *= Math.max(0.2, 1 - (mach - 0.55) * 2.2);
     // windmilling drag when unpowered

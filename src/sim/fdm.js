@@ -66,9 +66,17 @@ export class FlightModel {
     const alpha = Math.atan2(ww, Math.max(Math.abs(u), 0.01) * Math.sign(u || 1));
     const beta = V > 0.5 ? Math.asin(clamp(v / V, -1, 1)) : 0;
     const qbar = 0.5 * atm.rho * V * V;
+    // dynamic pressure the tail and control surfaces see: only flow along the body counts, so a
+    // crosswind on a parked aircraft does not make the elevator or ailerons work
+    const qAx = 0.5 * atm.rho * Math.max(0, u) * Math.abs(u);
+    // pitch-plane dynamic pressure for the angle-of-attack moments
+    const qXZ = 0.5 * atm.rho * (u * u + ww * ww);
+    const betaE = Math.sin(beta) * Math.cos(beta); // sideslip terms: linear when small, zero side-on
     const mach = V / atm.a;
     this.alpha = alpha; this.beta = beta; this.tas = V; this.mach = mach; this.qbar = qbar;
-    this.ias = casFromTas(Math.max(0, u > 0 ? V : 0), atm);
+    // a pitot reads the full airspeed up to large angles off the nose, fading out as the flow turns
+    // side-on (a parked aircraft in a crosswind reads ~0, without jumping as u changes sign)
+    this.ias = casFromTas(u > 0 ? V * Math.min(1, 2 * u / Math.max(V, 0.01)) : 0, atm);
 
     // --- actuators
     const tauS = 0.07;
@@ -121,7 +129,7 @@ export class FlightModel {
       } else CD += 20 * Math.pow(mach - ae.mcrit, 4) + (mach > 1 ? 0.06 : 0);
     }
     CD = (1 - sig) * CD + sig * (ae.CD0 + 1.4 * Math.sin(alpha) ** 2 + ae.K * CLind * CLind);
-    const CY = ae.CYb * beta + ae.CYc * this.surf.uy;
+    const CY = ae.CYb * betaE;
 
     // rates nondimensional
     const Vn = Math.max(V, 5);
@@ -129,30 +137,45 @@ export class FlightModel {
     // propwash over the tail for prop aircraft at low speed
     let thrustTot = 0;
     for (const e of this.engines) thrustTot += Math.max(0, e.thrust);
-    let qCtl = qbar;
+    // control surfaces: axial dynamic pressure, plus the propeller slipstream over the tail of
+    // single-engine propeller aircraft (rudder authority while taxiing)
+    let qTail = qAx, qFin = qAx;
     if (!this.engines[0].isJet && this.engines.length === 1) {
       const A = Math.PI * (d.engines.propDia / 2) ** 2;
-      qCtl = qbar + 0.6 * thrustTot / A;
+      // the fully developed slipstream adds T/A of dynamic pressure. It swirls and covers only the
+      // inboard part of the tailplane (not enough to lift the nose of a stationary aircraft at full
+      // power), but the fin sits right behind the hub: rudder authority while taxiing
+      qTail = qAx + 0.15 * thrustTot / A;
+      qFin = qAx + 0.4 * thrustTot / A;
     }
-    const ctlEff = qCtl / Math.max(qbar, 1e-3);
     const stallCtl = 1 - 0.4 * sig;
+    // ground effect: less downwash at the tail gives a nose-down moment close to the ground
+    const geCm = d.tailless ? 0 : -0.05 * (1 - ge) * clamp(CL, 0, 2);
     const Cm = ae.Cm0 + ae.Cma * clamp(alpha, -0.5, 0.5) + ae.Cmq * qh + dCmf + ae.Cmtrim * this.trim
-      + ae.Cmp * this.surf.up * ctlEff - 0.25 * sig * Math.sign(alpha) + 0.02 * this.gearPos * 0;
+      - 0.25 * sig * Math.sign(alpha) + geCm;
     // wing drop at stall: sign follows sideslip / roll rate
     const wingDrop = sig * 0.05 * clamp(beta * 20 + w[0] * 2, -1, 1);
-    const Cl = ae.Clb * beta + ae.Clp * ph + ae.Clr * rh + ae.Clc * this.surf.ur * stallCtl + wingDrop;
-    const Cn = ae.Cnb * beta + ae.Cnr * rh + ae.Cnp * ph + ae.Cnc * this.surf.uy * ctlEff + ae.Cnda * this.surf.ur;
+    const Cl = ae.Clb * betaE + ae.Clp * ph + ae.Clr * rh + wingDrop;
+    const Cn = ae.Cnb * betaE + ae.Cnr * rh + ae.Cnp * ph;
 
     let F = [0, 0, 0], M = [0, 0, 0];
     if (V > 0.3) {
       const vhat = scale(vb, 1 / V);
-      const ldir = norm(cross([0, 1, 0], vb));
-      const Fa = add(add(scale(ldir, CL * qbar * d.S), scale(vhat, -CD * qbar * d.S)), [0, CY * qbar * d.S, 0]);
+      const lc = cross([0, 1, 0], vb), ldir = len(lc) > 1e-6 ? norm(lc) : [0, 0, -1];
+      // lift and the angle-of-attack part of the drag come from the flow in the pitch plane: a
+      // crossflow over a parked aircraft makes neither (alpha is meaningless side-on)
+      const CDbase = ae.CD0 + dCDf + ae.CDgear * this.gearPos + ae.CDspl * this.spoilerPos;
+      const drag = (CDbase * qbar + (CD - CDbase) * qXZ) * d.S;
+      const Fa = add(add(scale(ldir, CL * qXZ * d.S), scale(vhat, -drag)), [0, CY * qbar * d.S, 0]);
       F = add(F, Fa);
-      M = add(M, [qbar * d.S * d.b * Cl, qbar * d.S * d.c * Cm, qbar * d.S * d.b * Cn]);
+      M = add(M, [qbar * d.S * d.b * Cl, qXZ * d.S * d.c * Cm, qbar * d.S * d.b * Cn]);
     }
+    // control surfaces
+    F = add(F, [0, ae.CYc * this.surf.uy * qFin * d.S, 0]);
+    M = add(M, [qAx * d.S * d.b * (ae.Clc * this.surf.ur * stallCtl), qTail * d.S * d.c * ae.Cmp * this.surf.up, d.S * d.b * (qFin * ae.Cnc * this.surf.uy + qAx * ae.Cnda * this.surf.ur)]);
     this.CL = CL; this.CD = CD; this.stallSig = sig;
-    this.stallWarn = alpha > aStall - 2.5 * DEG && !this.onGround;
+    const CLstall = ae.CL0 + CLa * aStall + dCLf;
+    this.stallWarn = alpha > aStall - ae.stallWarn * CLstall / CLa - 0.018 && !this.onGround && this.agl > 3;
 
     // --- engines
     const fuelOk = this.fuel > 0.1;
@@ -195,7 +218,7 @@ export class FlightModel {
       const rb = [L.x, L.y, L.z0];
       const rw = qrot(q, rb);
       const hw = this.alt - rw[2] - gh(rw[0], rw[1]);
-      if (hw >= 0) { this.gearCompress[i] = 0; this.wow[i] = false; continue; }
+      if (hw >= 0) { this.gearCompress[i] = 0; this.wow[i] = false; if (this.anchors) this.anchors[i] = null; continue; }
       const pen = -hw;
       const vw = add(this.vel, qrot(q, cross(w, rb)));
       let N = L.k * Math.min(pen, L.stroke) + L.c * vw[2];
@@ -218,9 +241,37 @@ export class FlightModel {
       if (L.brake) brake = this.parkingBrake ? 1 : (L.brake === 'L' ? this.brakeL : this.brakeR);
       const muRoll = g.grass ? 0.05 : 0.015;
       const muBrake = 0.55 * mu;
-      let Flong = -(muRoll + muBrake * brake) * N * clamp(vLong / 0.4, -1, 1);
-      let Flat = -0.85 * mu * N * clamp(vLat / 0.5, -1, 1);
-      if (L.aux) Flat *= 0.2;
+      let Flong, Flat;
+      // A stopped tyre holds its place (static friction): sideways always, fore-aft only when
+      // braked. It is pinned to an anchor by a stiff, damped spring until the force needed
+      // exceeds what the tyre (or brake) can hold, then it slides. Unbraked, the anchor rides
+      // along with the wheel so it can still roll.
+      this.anchors ??= [];
+      const cl = Math.cos(this.lat), pN = rw[0], pE = rw[1];
+      const braked = brake > 0.3;
+      const hold = brake * muBrake * N, latHold = 0.85 * mu * N * (L.aux ? 0.2 : 1);
+      let A = this.anchors[i];
+      if (!A && Math.abs(vLong) < 0.05 && Math.abs(vLat) < 0.05) A = this.anchors[i] = [this.lat, this.lon, pN, pE];
+      if (A && !braked && Math.abs(vLong) > 0.3) A = this.anchors[i] = null;
+      if (A) {
+        const dN = (this.lat - A[0]) * R_EARTH + pN - A[2], dE = (this.lon - A[1]) * R_EARTH * cl + pE - A[3];
+        let dLong = dN * fwh[0] + dE * fwh[1];
+        const dLat = dN * rt[0] + dE * rt[1];
+        const mw = m / Math.max(1, legs.length - 1), wn = 12; // ~2 Hz, well damped
+        const kS = mw * wn * wn, cS = 2 * 0.8 * mw * wn;
+        if (!braked) { A[2] += dLong * fwh[0]; A[3] += dLong * fwh[1]; dLong = 0; }
+        Flong = braked ? -(kS * dLong + cS * vLong) : -muRoll * N * clamp(vLong / 0.1, -1, 1) - hold * clamp(vLong / 0.15, -1, 1);
+        Flat = -(kS * dLat + cS * vLat) * (L.aux ? 0.2 : 1);
+        if ((braked && Math.abs(Flong) > hold) || Math.abs(Flat) > latHold) {
+          this.anchors[i] = null;
+          if (braked && Math.abs(Flong) > hold) Flong = -hold * Math.sign(vLong || dLong);
+          if (Math.abs(Flat) > latHold) Flat = -latHold * Math.sign(vLat || dLat);
+        }
+      } else {
+        Flong = -muRoll * N * clamp(vLong / 0.1, -1, 1) - hold * clamp(vLong / 0.15, -1, 1);
+        Flat = -0.85 * mu * N * clamp(vLat / Math.min(0.5, 0.05 + 0.1 * Math.abs(vLong)), -1, 1);
+        if (L.aux) Flat *= 0.2;
+      }
       const Fmax = 0.9 * mu * N;
       const Fh = Math.hypot(Flong, Flat);
       if (Fh > Fmax) { Flong *= Fmax / Fh; Flat *= Fmax / Fh; }
@@ -293,6 +344,8 @@ export class FlightModel {
     this.agl = this.alt - this.aglRef() - g.h;
     // structural limits
     if (!this.onGround && (this.nz > (d.fbwProt?.nzMax ?? 3.8) * 1.6 || this.nz < -2.5 * 1.6)) this.crash('Structural failure (over-g)');
+    const vmo = (d.speeds.vmo ?? d.speeds.vne ?? 999) * KT, mmo = d.speeds.mmo ?? 9;
+    if (!this.onGround && (this.ias > Math.max(vmo * 1.2, vmo + 35 * KT) || this.mach > mmo + 0.12)) this.crash('Structural failure (overspeed)');
     if (this.gearPos > 0.1 && d.gear.retract && this.ias > (d.speeds.vmo || 250) * KT * 0.95 && !this.gearDmg) { this.gearDmg = true; this.event('gear-overspeed'); }
   }
 

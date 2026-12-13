@@ -163,7 +163,7 @@ export class HUD {
     }
     // top bar
     const paused = sim.paused ? '<span class="paused">Paused</span>' : '';
-    this.top.innerHTML = `${paused}${sim.rate > 1 ? `<span class="rate">×${sim.rate}</span>` : ''}<span class="ac">${s.name}</span><span>${sim.mode === 'advanced' && s.advanced ? 'Advanced' : 'Simple'}</span>${fm.stallWarn ? '<span class="stall">Stall</span>' : ''}${fm.ias > (s.speeds.vmo || 999) * KT ? '<span class="stall">Overspeed</span>' : ''}`;
+    this.top.innerHTML = `${paused}${sim.rate > 1 ? `<span class="rate">×${sim.rate}</span>` : ''}<span class="ac">${s.name}</span><span>${sim.mode === 'advanced' && s.advanced ? 'Advanced' : 'Simple'}</span>${fm.stallWarn ? '<span class="stall">Stall</span>' : ''}${sim.overspeed ? '<span class="stall">Overspeed</span>' : ''}`;
   }
   showLanding(r) {
     const off = r.offCl !== undefined ? `<div><span>Centreline</span><b>${Math.abs(r.offCl).toFixed(1)} m ${r.offCl > 0 ? 'right' : 'left'}</b></div><div><span>From threshold</span><b>${Math.round(r.fromThr)} m${r.inTdz ? '' : ' (outside touchdown zone)'}</b></div>` : '';

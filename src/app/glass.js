@@ -136,6 +136,8 @@ export function drawEngines(g, W, H, sim) {
   else if (fm.spoilerArmed) memo.push(['GND SPLRS ARMED', C.g]);
   if (fm.autobrake) memo.push(['AUTO BRK ' + ['', 'LO', 'MED', 'MAX'][fm.autobrake], C.g]);
   if (sim.tug) memo.push(['PUSHBACK', C.c]);
-  if (fm.stallWarn) memo.push(['STALL', C.r]);
+  // warnings first so the four memo slots never hide them
+  if (sim.overspeed) memo.unshift(['OVERSPEED', C.r]);
+  if (fm.stallWarn) memo.unshift(['STALL', C.r]);
   memo.slice(0, 4).forEach(([t, c], i) => k.t(t, 40 + (i % 2) * 480, 890 + Math.floor(i / 2) * 56, c, 46, 'left', 600));
 }
