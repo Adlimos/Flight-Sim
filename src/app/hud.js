@@ -57,7 +57,8 @@ export class HUD {
   buildAP() {
     const sim = this.sim, ap = sim.ap;
     // hand-flown aircraft: no autopilot panel at all
-    if (!ap.hasAP) { this.apEl.innerHTML = ''; this.apEl.style.display = 'none'; return; }
+    // hand-flown aircraft have no autopilot; in advanced mode the A320's own FCU is the autopilot panel
+    if (!ap.hasAP || sim.advanced) { this.apEl.innerHTML = ''; this.apEl.style.display = 'none'; return; }
     const knob = (id, label, step, big) => `<div class="ap-knob" data-k="${id}"><span class="ap-label">${label}</span><button data-d="-${big}" aria-label="${label} down big">«</button><button data-d="-${step}" aria-label="${label} down">‹</button><output></output><button data-d="${step}" aria-label="${label} up">›</button><button data-d="${big}" aria-label="${label} up big">»</button></div>`;
     this.apEl.innerHTML = `
       <div class="ap-row">${knob('spd', 'Speed', 1, 10)}${knob('hdg', 'Heading', 1, 10)}</div>
