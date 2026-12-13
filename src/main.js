@@ -29,22 +29,26 @@ import { Traffic } from './app/traffic.js';
 import { A320Systems } from './a320/systems.js';
 import { Cockpit } from './a320/cockpit.js';
 import { GlassPanel } from './app/glass.js';
+import { Loader } from './app/loader.js';
+import { TitleScreen } from './app/title.js';
 import { initCustomModels, customModelInfo } from './models/customModels.js';
 import { loadLiveries, liveryById, liveriesFor } from './models/liveries.js';
 import { sunElevation } from './app/sun.js';
 
 const S = loadSettings();
 const $ = s => document.querySelector(s);
-const loading = $('#loading');
-const setLoading = t => { loading.querySelector('p').textContent = t; loading.hidden = !t; };
+const loader = new Loader($('#loading'));
+// a one-step load (switching the map); '' ends it
+const setLoading = t => { if (!t) { loader.end(); return; } loader.begin({ steps: [t] }); loader.step(0, t); };
 
-setLoading('Loading the globe');
+loader.begin({ solid: true, steps: ['Globe', 'Airports', 'Hangar'] });
+loader.step(0, 'Loading the globe');
 await Promise.all([initCustomModels(), loadLiveries()]);
 // the livery chosen for an aircraft (the first is the one its model already has)
 const liveryOf = spec => customModelInfo(spec.id)?.shipped ? (liveryById(spec.id, S.flight.liveries?.[spec.id]) || liveriesFor(spec.id)[0] || null) : null;
 const viewer = await createViewer($('#globe'), S.map);
 const scene = viewer.scene, globe = scene.globe;
-setLoading('Loading 9,500 airports');
+loader.step(1, 'Loading 9,500 airports');
 const [db] = await Promise.all([new AirportDB().load(), worldBaseReady]);
 const airports = new AirportRenderer(viewer, db, { heightAt: (lat, lon) => heightSampler(lat, lon) });
 const input = new Input();
@@ -129,11 +133,18 @@ const menu = new Menu($('#ui'), {
     if (mode === 'menu' && ['aircraft', 'livery', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
   },
   onFly: arg => { if (arg === 'resume') resume(); else startFlight(); },
+  onHome: () => toTitle(),
   onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); airports.reloadAll(); buildings.clear(); buildings.setEnabled(S.map.buildings !== false);
     // ion terrain is in ellipsoid heights, Terrarium in sea-level heights: re-measure the offset under a paused flight
     const a = sim && lastSpawn && db.get(lastSpawn.aptId);
     if (a) { const h = await sampleHeight(a.lat, a.lon); sim.geoid = h !== undefined && Math.abs(h - a.elev * FT) < 120 ? h - a.elev * FT : 0; }
     setLoading(''); },
+});
+
+const title = new TitleScreen($('#ui'), {
+  db, S, livery: liveryOf,
+  onFly: () => startFlight(), onPlan: () => openPlanner(), onSettings: () => openPlanner('settings'),
+  onResume: () => resume(), onEnd: () => toMenu(),
 });
 
 function previewSpot() {
@@ -200,10 +211,13 @@ function updatePreview(now) {
 async function startFlight() {
   audio.start(); audio.vol = S.audio.volume; if (audio.master) audio.master.gain.value = S.audio.volume; audio.callouts = S.flight.voice;
   teardownFlight();
-  menu.hide();
+  menu.hide(); title.hide();
   mode = 'loading';
   const spec = byId(S.flight.aircraft);
   const apt = db.get(S.flight.airport) || db.get('KSFO');
+  const destApt = S.flight.dest && S.flight.dest !== apt.ident ? db.get(S.flight.dest) : null, lv = liveryOf(spec);
+  loader.begin({ from: apt.ident, to: destApt?.ident || '', title: spec.name + (lv ? ` \u00b7 ${lv.name}` : ''), steps: ['Airport', 'Scenery', 'Aircraft', 'Systems'] });
+  loader.step(0, `Preparing ${apt.name}`);
   airports.pin(apt.ident);
   weather = new Weather(S.weather);
   wxVis.w = weather; wxVis.fogInit = false;
@@ -233,7 +247,7 @@ async function startFlight() {
     where = { lat: apt.lat, lon: apt.lon, heading: rwy ? rwy.hdg : 0, air: { altFt: f.airAltFt + apt.elev, kias: Math.max(kias, spec.speeds.vref + 30), gear: !spec.gear.retract } };
   }
   lastSpawn = { where, aptId: apt.ident, rwy };
-  setLoading('Loading scenery');
+  loader.step(1, 'Loading the scenery');
   const hT = await sampleHeight(where.lat, where.lon);
   const groundMSL = apt.elev * FT;
   const geoid = hT !== undefined && Math.abs(hT - groundMSL) < 120 ? hT - groundMSL : 0;
@@ -256,9 +270,10 @@ async function startFlight() {
   } else if (where.approach) sim.ap.ils = ilsOf(where.approach);
   vis = new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low', fgLivery: liveryOf(spec)?.id });
   acload.hidden = true; acloadFor = null;
-  setLoading(`Loading ${spec.name}`);
+  loader.step(2, `Loading the ${spec.name}`);
   await Promise.race([vis.loaded, new Promise(r => setTimeout(r, 30000))]);
   preview?.vis.destroy(); preview = null;
+  loader.step(3, sim.coldDark ? 'Cold and dark: systems off' : 'Starting the systems');
   rig.setMode(sim.advanced ? 'cockpit' : 'chase');
   hud = new HUD($('#hud'), sim, act => doAction(act));
   hud.setVisible(S.ui.hud !== false);
@@ -278,7 +293,7 @@ async function startFlight() {
   });
   mode = 'flying'; visOff = visOffTarget = 0;
   if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState, terrainH, viewer };
-  setLoading('');
+  loader.end();
   if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
   msg(where.air ? (!sim.ap.hasAP ? `In the air. The ${spec.short} has no autopilot: hand fly it.` : sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
     : where.parked ? (sim.coldDark ? 'Cold and dark. Tab opens the cockpit panels: start with the batteries on the overhead.' : 'At the gate. Release the parking brake (P), add a little throttle and steer with Q and E.')
@@ -315,16 +330,20 @@ function teardownFlight() {
   sim = null;
 }
 function restart() { startFlight(); }
-function toMenu() { teardownFlight(); mode = 'menu'; menu.show(false); showPreview(); }
-function pauseToMenu() { if (!sim) return; sim.paused = true; mode = 'paused'; menu.show(true); }
-function resume() { menu.hide(); mode = 'flying'; if (sim) sim.paused = false; }
+// the title screen is home: after a flight ends, and while one is paused
+function toMenu() { teardownFlight(); mode = 'menu'; menu.hide(); title.show(false); showPreview(); }
+function pauseToMenu() { if (!sim) return; sim.paused = true; mode = 'paused'; menu.hide(); title.show(true); }
+function resume() { menu.hide(); title.hide(); mode = 'flying'; if (sim) sim.paused = false; }
+function openPlanner(tab) { title.hide(); if (tab) menu.tab = tab; menu.show(mode === 'paused'); }
+function toTitle() { menu.hide(); title.show(mode === 'paused'); }
 
 // ------------------------------------------------------------------ actions
 function doAction(act) {
   if (act === 'menu') {
     if (atc?.open && atc.close()) return;
     if (mapPanel?.open) { mapPanel.toggle(false); return; }
-    if (mode === 'flying') pauseToMenu(); else if (mode === 'paused') resume();
+    if (menu.visible && (mode === 'menu' || mode === 'paused')) toTitle();
+    else if (mode === 'flying') pauseToMenu(); else if (mode === 'paused') resume();
     return;
   }
   if (mode !== 'flying' || !sim) return;
@@ -437,5 +456,10 @@ function autoTune(dt) {
 }
 
 addEventListener('beforeunload', () => saveSettings(S));
-setLoading('');
-showPreview();
+// the title screen, over the hangar preview once the aircraft has had a moment to load
+menu.hide();
+loader.step(2, 'Opening the hangar');
+await showPreview();
+await Promise.race([preview?.vis.loaded, new Promise(r => setTimeout(r, 6000))]);
+title.show(false);
+loader.end();

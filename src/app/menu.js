@@ -17,8 +17,8 @@ const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '
 const fmtWind = w => w.windKt < 1 ? 'Calm' : `${String(Math.round(w.windDir)).padStart(3, '0')}° at ${w.windKt} kt${w.gustKt ? `, gusts ${w.windKt + w.gustKt}` : ''}`;
 
 export class Menu {
-  constructor(root, { db, settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings }) {
-    Object.assign(this, { root, db, S: settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings });
+  constructor(root, { db, settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings, onHome }) {
+    Object.assign(this, { root, db, S: settings, layoutOf, prepareLayout, onChange, onFly, onSave, onMapSettings, onHome });
     this.tab = 'aircraft';
     this.el = document.createElement('div');
     this.el.className = 'menu';
@@ -35,10 +35,11 @@ export class Menu {
     this.world?.close();
     const resume = this.inFlight ? '<button class="resume" data-act="resume">Resume flight</button>' : '';
     this.el.innerHTML = `
-      <header class="brand"><div class="mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M4 30 L36 10" /><circle cx="36" cy="10" r="3"/><circle cx="4" cy="30" r="3"/></svg></div><div><h1>Waypoint</h1><p>Fly anywhere on a real-world globe</p></div></header>
+      <button class="brand home" data-act="home" title="Back to the title screen"><div class="mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M4 30 L36 10" /><circle cx="36" cy="10" r="3"/><circle cx="4" cy="30" r="3"/></svg></div><div><span class="bt">Waypoint</span><p>${this.inFlight ? 'Back to your flight' : 'Back to the title screen'}</p></div></button>
       <nav class="strips" aria-label="Flight setup"></nav>
       <section class="pane" aria-live="polite"></section>
       <footer class="fly">${resume}<button class="go" data-act="fly">${this.inFlight ? 'Start new flight' : 'Fly'}</button></footer>`;
+    this.el.querySelector('.brand').onclick = () => this.onHome?.();
     this.el.querySelector('.fly').addEventListener('click', e => {
       const a = e.target.closest('button')?.dataset.act;
       if (a === 'fly') this.onFly(); else if (a === 'resume') this.onFly('resume');
