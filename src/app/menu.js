@@ -10,6 +10,7 @@ const standSize = s => s.maxSpan <= 30 ? 'small' : s.maxSpan < 52 ? 'narrow-body
 import { suggestCruise } from './route.js';
 import { WorldMap } from './worldMap.js';
 import { StandMap } from './standMap.js';
+import { liveriesFor } from '../models/liveries.js';
 import { customModelInfo, importCustomModel, removeCustomModel, shippedModelInfo, useShippedModel } from '../models/customModels.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -54,7 +55,7 @@ export class Menu {
     const adv = f.mode === 'advanced' && ac.advanced;
     const strip = (id, kind, label, main, sub, side = '') => `<button class="strip ${kind} ${this.tab === id ? 'sel' : ''}" data-tab="${id}" aria-pressed="${this.tab === id}"><span class="s-label">${label}</span><span class="s-main">${main}</span><span class="s-sub">${sub}</span>${side ? `<span class="s-side">${side}</span>` : ''}</button>`;
     this.el.querySelector('.strips').innerHTML =
-      strip('aircraft', 'k-ac', 'Aircraft', esc(ac.name), esc(ac.category), ac.short) +
+      strip('aircraft', 'k-ac', 'Aircraft', esc(ac.name), esc(this.livery(ac)?.name || ac.category), ac.short) +
       strip('departure', 'k-dep', 'Departure', apt ? esc(apt.ident) + ' ' + esc(apt.name) : 'Choose an airport', spawn + (f.spawn === 'stand' || f.spawn === 'runway' ? '' : ''), apt?.iata || '') +
       strip('destination', 'k-arr', 'Destination', dest ? esc(dest.ident) + ' ' + esc(dest.name) : 'No flight plan', dest ? `${Math.round(dist)} nm · cruise ${(f.cruiseAlt || suggestCruise(ac, dist)).toLocaleString()} ft` : 'Optional: plan a route for LNAV and ATC', dest?.iata || '') +
       strip('weather', 'k-wx', 'Weather and time', esc(w.name || 'Custom'), `${fmtWind(w)} · vis ${w.visKm >= 10 ? '10+' : w.visKm} km · ${this.timeLabel()}`) +
@@ -89,10 +90,25 @@ export class Menu {
         <span class="ac-cat">${esc(a.category)}${a.advanced ? ' · full cockpit' : ''}${customModelInfo(a.id) ? (customModelInfo(a.id).fg ? ' · FlightGear model' : ' · custom model') : ''}</span>
         <span class="ac-stats"><span><b>${sp.cruise}</b> kt</span><span><b>${(sp.ceiling / 1000).toFixed(0)}k</b> ft</span><span><b>${a.engines.count || a.engines.pos.length}</b> ${a.engines.type === 'jet' ? 'jet' : a.engines.type === 'turboprop' ? 'turboprop' : 'piston'}</span><span>${a.autopilot ? 'Autopilot' : 'No autopilot'}</span></span>
       </button>`;
-    }).join('')}</div><p class="note">${esc(byId(f.aircraft).desc || '')}</p>`;
+    }).join('')}</div><div class="livery-pick"></div><p class="note">${esc(byId(f.aircraft).desc || '')}</p>`;
     p.querySelectorAll('.ac-card').forEach(b => b.onclick = () => { f.aircraft = b.dataset.id; f.stand = 0; this.changed('aircraft'); this.paneAircraftSel(p); });
+    this.liveryPick(p);
   }
-  paneAircraftSel(p) { p.querySelectorAll('.ac-card').forEach(b => b.classList.toggle('sel', b.dataset.id === this.S.flight.aircraft)); p.querySelector('.note').textContent = byId(this.S.flight.aircraft).desc || ''; }
+  paneAircraftSel(p) { p.querySelectorAll('.ac-card').forEach(b => b.classList.toggle('sel', b.dataset.id === this.S.flight.aircraft)); p.querySelector('.note').textContent = byId(this.S.flight.aircraft).desc || ''; this.liveryPick(p); }
+  // the liveries of the chosen aircraft's model (only the shipped FlightGear models have them)
+  liveries(ac) { return customModelInfo(ac.id)?.shipped ? liveriesFor(ac.id) : []; }
+  livery(ac) { const l = this.liveries(ac); return l.find(x => x.id === this.S.flight.liveries?.[ac.id]) || l[0] || null; }
+  liveryPick(p) {
+    const box = p.querySelector('.livery-pick'), ac = byId(this.S.flight.aircraft), list = this.liveries(ac);
+    if (list.length < 2) { box.innerHTML = ''; box.hidden = true; return; }
+    const cur = this.livery(ac);
+    box.hidden = false;
+    box.innerHTML = `<h3>Livery <small>${list.length} for the ${esc(ac.name)}</small></h3><div class="chips" role="radiogroup" aria-label="Livery">${list.map(l => `<button role="radio" data-id="${esc(l.id)}" aria-checked="${l === cur}" class="${l === cur ? 'sel' : ''}">${esc(l.name)}</button>`).join('')}</div>`;
+    box.querySelectorAll('button').forEach(b => b.onclick = () => {
+      (this.S.flight.liveries ||= {})[ac.id] = b.dataset.id;
+      this.changed('livery'); this.liveryPick(p);
+    });
+  }
 
   // ------------------------------------------------------------------ airports
   paneAirport(p, field) {

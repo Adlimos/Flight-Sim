@@ -5,6 +5,8 @@ import * as Cesium from 'cesium';
 import { AircraftVisual } from '../world/aircraftVisual.js';
 import { findPath, standPose, standFits, standsOverlapping } from '../world/airportLayout.js';
 import { byId } from '../sim/aircraft.js';
+import { liveriesFor, TELEPHONY } from '../models/liveries.js';
+import { customModelInfo } from '../models/customModels.js';
 import { DEG, FT, KT, NM, G0, clamp, wrapPi, distance, rng, qFromEuler } from '../sim/math.js';
 
 const AIRLINES = [
@@ -40,8 +42,16 @@ export class Traffic {
   destroy() { for (const a of this.list_) a.vis.destroy(); this.list_ = []; }
 
   geo(a) { return a.L.P.toGeo(a.p[0], a.p[1]); }
-  callsign(spec) {
+  // stand: where the aircraft parks; its airlines (from the airport's real gate data) are preferred
+  callsign(spec, stand) {
     const R = this.R;
+    const real = customModelInfo(spec.id)?.shipped ? liveriesFor(spec.id).filter(l => TELEPHONY[l.id]) : [];
+    if (real.length) {
+      const here = real.filter(l => stand?.airlines?.includes(l.id));
+      const pool = here.length ? here : real, lv = pool[Math.floor(R() * pool.length)];
+      const num = 10 + Math.floor(R() * 1990);
+      return { callsign: `${lv.id}${num}`, spoken: `${TELEPHONY[lv.id]} ${String(num).split('').join(' ')}`, airline: null, fgLivery: lv.id };
+    }
     if (spec.category === 'General aviation' || spec.id === 'kingair') {
       const reg = 'N' + (100 + Math.floor(R() * 899)) + String.fromCharCode(65 + Math.floor(R() * 26)) + String.fromCharCode(65 + Math.floor(R() * 26));
       return { callsign: reg, spoken: `November ${reg.slice(1, 4).split('').join(' ')} ${NATO[reg.charCodeAt(4) - 65]} ${NATO[reg.charCodeAt(5) - 65]}`, airline: null };
@@ -92,8 +102,8 @@ export class Traffic {
   }
   add({ state, stand, L, spec }) {
     spec ||= this.pickType(L);
-    const cs = this.callsign(spec);
-    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, texW: 2048, minimumPixelSize: 4 });
+    const cs = this.callsign(spec, stand);
+    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, fgLivery: cs.fgLivery, texW: 2048, minimumPixelSize: 4 });
     const a = {
       spec, vis, L, state, ...cs, rest: restAttitude(spec),
       p: stand ? [...standPose(stand, spec).p] : [0, 0], hdg: stand ? stand.hdg : 0, v: 0, alt: 0, vs: 0, pitch: 0, roll: 0,

@@ -638,3 +638,11 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .standmap .sm-legend i.no { background: #8c949b; }
 .standmap .sm-legend i.sel { border: 2px solid var(--magenta); width: 8px; height: 8px; }
 .worldmap .wm-tip .warn { color: var(--amber); }
+
+/* livery chooser under the aircraft grid */
+.livery-pick h3 small { font-family: var(--body); font-weight: 400; font-size: .85rem; color: var(--ink-3); margin-left: 8px; }
+.livery-pick .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.livery-pick .chips button { background: var(--panel-2); border: 1px solid transparent; border-radius: 999px; padding: 6px 12px; font-size: .9rem; color: var(--ink); }
+.livery-pick .chips button:hover { border-color: var(--edge); }
+.livery-pick .chips button.sel { border-color: var(--magenta); background: #2e2a3a; }
+.livery-pick .chips button:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }

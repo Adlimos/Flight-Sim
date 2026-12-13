@@ -6,6 +6,7 @@ import * as Cesium from 'cesium';
 import { findPath, standFits, standPose } from '../world/airportLayout.js';
 import { DEG, FT, KT, NM, clamp, distance, bearing, wrapPi, rng } from '../sim/math.js';
 import { metarOf } from './menu.js';
+import { TELEPHONY } from '../models/liveries.js';
 
 const NATO = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu'];
 const DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
@@ -18,16 +19,20 @@ const sayFreq = f => sayDigits(f.toFixed(3).replace(/0+$/, '').replace(/\.$/, ''
 const fmtFreq = f => f.toFixed(3);
 const fmtAlt = ft => ft >= 18000 ? 'FL' + Math.round(ft / 100) : ft.toLocaleString() + ' ft';
 
-const UNITS = { DEL: 'Clearance', GND: 'Ground', TWR: 'Tower', DEP: 'Departure', CTR: 'Center', APP: 'Approach', ATIS: 'ATIS' };
 
+const UNITS = { DEL: 'Clearance', GND: 'Ground', TWR: 'Tower', DEP: 'Departure', CTR: 'Center', APP: 'Approach', ATIS: 'ATIS' };
 export class ATC {
-  constructor(root, { sim, db, airports, traffic, weather, audio, voice, apt, rwy, where, onMsg }) {
+  constructor(root, { sim, db, airports, traffic, weather, audio, voice, apt, rwy, where, airline, onMsg }) {
     Object.assign(this, { sim, db, airports, traffic, weather, audio, voice, onMsg });
     this.R = rng(Date.now() % 7777);
     const spec = sim.spec;
     const ga = spec.category === 'General aviation' || spec.category === 'Aerobatic' || spec.id === 'kingair';
     if (ga) { const reg = 'N' + (200 + Math.floor(this.R() * 700)) + 'W' + 'P'; this.cs = reg; this.spoken = `November ${sayDigits(reg.slice(1, 4))} Whiskey Papa`; this.short = `${sayDigits(reg.slice(2, 4))} Whiskey Papa`; }
-    else { const n = 100 + Math.floor(this.R() * 800); this.cs = 'WPT' + n; this.spoken = `Waypoint ${sayDigits(n)}`; this.short = this.spoken; }
+    else {
+      // flying an airline's livery: that airline's callsign
+      const n = 100 + Math.floor(this.R() * 800), tel = airline && TELEPHONY[airline];
+      this.cs = (tel ? airline : 'WPT') + n; this.spoken = `${tel || 'Waypoint'} ${sayDigits(n)}`; this.short = this.spoken;
+    }
     if (spec.id === 'f16') { this.cs = 'VIPER1'; this.spoken = 'Viper one'; this.short = this.spoken; }
     this.apt = apt; this.rwy = rwy;
     this.ifr = !!sim.ap.fp || !ga;

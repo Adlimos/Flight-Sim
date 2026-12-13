@@ -46,6 +46,14 @@ After a conversion:
 - Run `npm run test:handling`.
 - Check the surface directions with `scripts/fg/pose.mjs`.
 
+## Liveries
+
+`scripts/fg/liveries.mjs` makes the extra liveries in `public/models/liveries`. It needs only the
+texture files it names, at their FGAddon paths under `FG_SRC`. Single files can be downloaded with
+`https://sourceforge.net/p/flightgear/fgaddon/HEAD/tree/trunk/Aircraft/<path>?format=raw`.
+A livery replaces the model's textures by image index. Run the script again after reconverting a
+model, so the replacements match the new textures.
+
 ## Licence
 
 The converted models stay under the GPL. `public/models/CREDITS.md` lists their authors

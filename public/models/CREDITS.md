@@ -44,5 +44,14 @@ script, together with the original aircraft folders above, is the source for the
   - Concorde: British Airways
   - King Air and Cessna 172P: their default liveries
 
+## Extra liveries
+
+`liveries/` holds more liveries for the A320neo, 737-800, 787, 747-400 and A380, listed in
+`liveries.json`. They are the FlightGear liveries of the same aircraft (FGAddon `A320-family`,
+`737-800`, `787-8`, `747-400` and `A380`, same authors and licence as above), resized and saved as
+JPEG by `scripts/fg/liveries.mjs`. The app swaps them in for the model's own textures when it
+loads the model. The A320 family's liveries were painted for several engine types; on the
+A320neo model, liveries made for other engines use the plain LEAP-1A engine texture.
+
 Airline and manufacturer names and logos on the liveries belong to their owners. They
 are shown as they are in FlightGear, and this project is not affiliated with them.

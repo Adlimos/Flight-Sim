@@ -1,0 +1,244 @@
+{
+ "a320": [
+  {
+   "id": "SAS",
+   "name": "Scandinavian Airlines"
+  },
+  {
+   "id": "AAL",
+   "name": "American Airlines",
+   "images": {
+    "0": "liveries/a320/AAL-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "AUA",
+   "name": "Austrian Airlines",
+   "images": {
+    "0": "liveries/a320/AUA-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "AWE",
+   "name": "America West (retro)",
+   "images": {
+    "0": "liveries/a320/AWE-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "BAW",
+   "name": "British Airways",
+   "images": {
+    "0": "liveries/a320/BAW-fuselage.jpg",
+    "3": "liveries/a320/BAW-engines.jpg"
+   }
+  },
+  {
+   "id": "DAL",
+   "name": "Delta Air Lines",
+   "images": {
+    "0": "liveries/a320/DAL-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "DLH",
+   "name": "Lufthansa",
+   "images": {
+    "0": "liveries/a320/DLH-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "NKS",
+   "name": "Spirit Airlines",
+   "images": {
+    "0": "liveries/a320/NKS-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "QTR",
+   "name": "Qatar Airways",
+   "images": {
+    "0": "liveries/a320/QTR-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  },
+  {
+   "id": "SWR",
+   "name": "Swiss",
+   "images": {
+    "0": "liveries/a320/SWR-fuselage.jpg",
+    "3": "liveries/a320/CFM-LEAP-white.jpg"
+   }
+  }
+ ],
+ "b738": [
+  {
+   "id": "BOE",
+   "name": "Boeing house colours"
+  },
+  {
+   "id": "AAL",
+   "name": "American Airlines",
+   "images": {
+    "0": "liveries/b738/AAL-livery.jpg"
+   }
+  },
+  {
+   "id": "ASA",
+   "name": "Alaska Airlines",
+   "images": {
+    "0": "liveries/b738/ASA-livery.jpg"
+   }
+  },
+  {
+   "id": "CAL",
+   "name": "China Airlines",
+   "images": {
+    "0": "liveries/b738/CAL-livery.jpg"
+   }
+  },
+  {
+   "id": "DAL",
+   "name": "Delta Air Lines",
+   "images": {
+    "0": "liveries/b738/DAL-livery.jpg"
+   }
+  },
+  {
+   "id": "GIA",
+   "name": "Garuda Indonesia",
+   "images": {
+    "0": "liveries/b738/GIA-livery.jpg"
+   }
+  },
+  {
+   "id": "EXS",
+   "name": "Jet2",
+   "images": {
+    "0": "liveries/b738/EXS-livery.jpg"
+   }
+  },
+  {
+   "id": "KAL",
+   "name": "Korean Air",
+   "images": {
+    "0": "liveries/b738/KAL-livery.jpg"
+   }
+  },
+  {
+   "id": "KLM",
+   "name": "KLM",
+   "images": {
+    "0": "liveries/b738/KLM-livery.jpg"
+   }
+  },
+  {
+   "id": "QFA",
+   "name": "Qantas",
+   "images": {
+    "0": "liveries/b738/QFA-livery.jpg"
+   }
+  },
+  {
+   "id": "RYR",
+   "name": "Ryanair",
+   "images": {
+    "0": "liveries/b738/RYR-livery.jpg"
+   }
+  },
+  {
+   "id": "SKY",
+   "name": "Skymark Airlines",
+   "images": {
+    "0": "liveries/b738/SKY-livery.jpg"
+   }
+  },
+  {
+   "id": "THY",
+   "name": "Turkish Airlines",
+   "images": {
+    "0": "liveries/b738/THY-livery.jpg"
+   }
+  },
+  {
+   "id": "TUI",
+   "name": "TUIfly",
+   "images": {
+    "0": "liveries/b738/TUI-livery.jpg"
+   }
+  },
+  {
+   "id": "UAL",
+   "name": "United Airlines",
+   "images": {
+    "0": "liveries/b738/UAL-livery.jpg"
+   }
+  },
+  {
+   "id": "WJA",
+   "name": "WestJet (Disney)",
+   "images": {
+    "0": "liveries/b738/WJA-livery.jpg"
+   }
+  }
+ ],
+ "b789": [
+  {
+   "id": "BOE",
+   "name": "Boeing Dreamliner"
+  },
+  {
+   "id": "BOE2",
+   "name": "Boeing (white)",
+   "images": {
+    "0": "liveries/b789/BOE2-livery.jpg"
+   }
+  },
+  {
+   "id": "COA",
+   "name": "Continental Airlines",
+   "images": {
+    "0": "liveries/b789/COA-livery.jpg"
+   }
+  }
+ ],
+ "b744": [
+  {
+   "id": "BOE",
+   "name": "Boeing house colours"
+  },
+  {
+   "id": "KLM",
+   "name": "KLM Royal Dutch Airlines",
+   "images": {
+    "1": "liveries/b744/KLM-fuselage.jpg"
+   }
+  }
+ ],
+ "a388": [
+  {
+   "id": "AIB",
+   "name": "Airbus house colours"
+  },
+  {
+   "id": "QFA",
+   "name": "Qantas",
+   "images": {
+    "0": "liveries/a388/QFA-livery.jpg"
+   }
+  },
+  {
+   "id": "SIA",
+   "name": "Singapore Airlines",
+   "images": {
+    "0": "liveries/a388/SIA-livery.jpg"
+   }
+  }
+ ]
+}

@@ -7,6 +7,7 @@ export const DEFAULTS = {
   flight: {
     aircraft: 'a320', airport: 'KSFO', spawn: 'stand', stand: 0, runway: '', mode: 'simple', coldDark: true,
     approachNm: 10, airAltFt: 8000, dest: '', cruiseAlt: 0, traffic: 'normal', atc: true, voice: true,
+    liveries: {}, // aircraft id -> livery id (public/models/liveries.json)
   },
   weather: { ...PRESETS.fair, preset: 'fair' },
   time: { mode: 'local', hour: 14, date: '' },

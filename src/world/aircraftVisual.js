@@ -2,6 +2,7 @@
 import * as Cesium from 'cesium';
 import { buildAircraftModel } from '../models/aircraftModel.js';
 import { loadCustomModel, customTransform, customModelInfo } from '../models/customModels.js';
+import { applyLivery, liveryById } from '../models/liveries.js';
 import { qrot } from '../sim/math.js';
 import { buildTugGLB } from './airportModels.js';
 import { glbBasePath } from '../models/glb.js';
@@ -10,9 +11,15 @@ import { propValue, evalValue, evalCond } from '../models/fgProps.js';
 const modelCache = new Map();
 export function getModelData(spec, opts = {}) {
   const ci = !opts.noCustom && customModelInfo(spec.id);
-  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (opts.texW ? ':' + opts.texW : '') + (ci ? ':custom:' + ci.name + ci.rot : '');
-  if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(r => {
+  // a livery of a shipped model (by id) swaps its textures; other custom models keep their own
+  const fl = ci?.shipped && opts.fgLivery ? liveryById(spec.id, opts.fgLivery) : null;
+  const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (opts.texW ? ':' + opts.texW : '') + (ci ? ':custom:' + ci.name + ci.rot : '') + (fl?.images ? ':livery:' + fl.id : '');
+  if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(async r => {
     if (!r) return getModelData(spec, { ...opts, noCustom: true });
+    if (fl?.images) {
+      try { r = { ...r, bytes: await applyLivery(r.bytes, fl) }; }
+      catch (e) { console.warn('livery', fl.id, e); }
+    }
     // converted FlightGear models carry their animations and are already in the aircraft frame
     const fg = r.info.fg ? glbExtras(r.bytes)?.fg : null;
     if (fg) return { glb: r.bytes, custom: null, fg, nodeNames: fg.nodes.map(n => n.name), movers: {}, gearNodes: [], propNodes: [] };

@@ -29,7 +29,8 @@ import { Traffic } from './app/traffic.js';
 import { A320Systems } from './a320/systems.js';
 import { Cockpit } from './a320/cockpit.js';
 import { GlassPanel } from './app/glass.js';
-import { initCustomModels } from './models/customModels.js';
+import { initCustomModels, customModelInfo } from './models/customModels.js';
+import { loadLiveries, liveryById, liveriesFor } from './models/liveries.js';
 import { sunElevation } from './app/sun.js';
 
 const S = loadSettings();
@@ -38,7 +39,9 @@ const loading = $('#loading');
 const setLoading = t => { loading.querySelector('p').textContent = t; loading.hidden = !t; };
 
 setLoading('Loading the globe');
-await initCustomModels();
+await Promise.all([initCustomModels(), loadLiveries()]);
+// the livery chosen for an aircraft (the first is the one its model already has)
+const liveryOf = spec => customModelInfo(spec.id)?.shipped ? (liveryById(spec.id, S.flight.liveries?.[spec.id]) || liveriesFor(spec.id)[0] || null) : null;
 const viewer = await createViewer($('#globe'), S.map);
 const scene = viewer.scene, globe = scene.globe;
 setLoading('Loading 9,500 airports');
@@ -123,7 +126,7 @@ const menu = new Menu($('#ui'), {
     if (what === 'weather') { weather.set(S.weather); }
     if (what === 'hud') hud?.setVisible(S.ui.hud !== false);
     if (what === 'audio') { audio.vol = S.audio.volume; if (audio.master) audio.master.gain.value = S.audio.volume; }
-    if (mode === 'menu' && ['aircraft', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
+    if (mode === 'menu' && ['aircraft', 'livery', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
   },
   onFly: arg => { if (arg === 'resume') resume(); else startFlight(); },
   onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); airports.reloadAll(); buildings.clear(); buildings.setEnabled(S.map.buildings !== false);
@@ -141,7 +144,7 @@ function previewSpot() {
   const r = db.activeRunway(apt, S.weather.windDir, S.weather.windKt);
   return { apt, lat: r ? r.tlat : apt.lat, lon: r ? r.tlon : apt.lon, hdg: r ? r.hdg : 0 };
 }
-const modelKey = spec => (localStorage.getItem('flightsim.models') || '') + spec.id;
+const modelKey = spec => (localStorage.getItem('flightsim.models') || '') + spec.id + ':' + (liveryOf(spec)?.id || '');
 // spinner over the hangar preview while a model loads; a short delay keeps cached models from flashing it
 const acload = $('#acload');
 let acloadFor = null;
@@ -162,7 +165,7 @@ async function showPreview() {
   applyTime(spot.lon);
   if (!preview || preview.spec !== spec || preview.modelKey !== modelKey(spec)) {
     preview?.vis.destroy();
-    preview = { spec, vis: new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low' }), modelKey: modelKey(spec) };
+    preview = { spec, vis: new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low', fgLivery: liveryOf(spec)?.id }), modelKey: modelKey(spec) };
     acLoading(preview.vis, spec);
   }
   preview.spot = spot; preview.t0 = performance.now(); preview.h = undefined;
@@ -251,7 +254,7 @@ async function startFlight() {
     sim.ap.fp = buildRoute(db, spec, { origin: apt, depRwy: where.air ? null : rwy, dest, arrRwy: arr, cruiseAlt: f.cruiseAlt });
     if (arr) sim.ap.ils = ilsOf(arr);
   } else if (where.approach) sim.ap.ils = ilsOf(where.approach);
-  vis = new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low' });
+  vis = new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low', fgLivery: liveryOf(spec)?.id });
   acload.hidden = true; acloadFor = null;
   setLoading(`Loading ${spec.name}`);
   await Promise.race([vis.loaded, new Promise(r => setTimeout(r, 30000))]);
@@ -264,7 +267,7 @@ async function startFlight() {
   glass = new GlassPanel($('#cockpit'), sim, { db });
   mapPanel = new MapPanel($('#panels'), { sim, db, airports, S, buildRoute: o => buildRoute(db, spec, o), onMsg: msg });
   if (f.traffic !== 'off') traffic = new Traffic(viewer, db, airports, { density: f.traffic, sim, terrainH, weather });
-  if (f.atc) atc = new ATC($('#panels'), { sim, db, airports, traffic, weather, audio, voice: f.voice, apt, rwy, where, onMsg: msg });
+  if (f.atc) atc = new ATC($('#panels'), { sim, db, airports, traffic, weather, audio, voice: f.voice, apt, rwy, where, airline: liveryOf(spec)?.id, onMsg: msg });
   traffic?.attachATC(atc);
   sim.on((type, data) => {
     if (type === 'msg') msg(data);
