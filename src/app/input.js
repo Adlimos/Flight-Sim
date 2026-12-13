@@ -102,11 +102,13 @@ export class Input {
       if (tgt) return clamp(cur + Math.sign(tgt - cur) * Math.min(Math.abs(tgt - cur), rate * dt * (Math.sign(tgt) !== Math.sign(cur) && cur ? 2 : 1)), -1, 1);
       return Math.sign(cur) * Math.max(0, Math.abs(cur) - ret * dt);
     };
-    a.pitch = k('pitchUp', 'pitchDown', a.pitch, 1.6, 2.5);
-    a.roll = k('rollRight', 'rollLeft', a.roll, 2.5, 4);
-    a.yaw = k('yawRight', 'yawLeft', a.yaw, 2.0, 3);
-    let out = { pitch: a.pitch, roll: a.roll, yaw: a.yaw, thrRate: (d.has('thrUp') ? 1 : 0) - (d.has('thrDown') ? 1 : 0), trimRate: (d.has('trimUp') ? 1 : 0) - (d.has('trimDown') ? 1 : 0), brake: d.has('brakes') ? 1 : 0, reverse: d.has('reverse'), throttleAxis: null };
-    if (this.mouseYoke) { out.pitch = clamp(this.mouse.y * 1.4, -1, 1); out.roll = clamp(this.mouse.x * 1.4, -1, 1); }
+    a.pitch = k('pitchUp', 'pitchDown', a.pitch, 1.2, 2.5);
+    a.roll = k('rollRight', 'rollLeft', a.roll, 2.0, 4);
+    a.yaw = k('yawRight', 'yawLeft', a.yaw, 1.6, 3);
+    // expo: a tap or a short hold gives a gentle input, holding the key still reaches full travel
+    const expo = v => v * (0.35 + 0.65 * v * v);
+    let out = { pitch: expo(a.pitch), roll: expo(a.roll), yaw: expo(a.yaw), thrRate: (d.has('thrUp') ? 1 : 0) - (d.has('thrDown') ? 1 : 0), trimRate: (d.has('trimUp') ? 1 : 0) - (d.has('trimDown') ? 1 : 0), brake: d.has('brakes') ? 1 : 0, reverse: d.has('reverse'), throttleAxis: null };
+    if (this.mouseYoke) { out.pitch = expo(clamp(this.mouse.y * 1.4, -1, 1)); out.roll = expo(clamp(this.mouse.x * 1.4, -1, 1)); }
     // gamepad (standard mapping)
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
     const gp = pads && [...pads].find(p => p && p.connected);

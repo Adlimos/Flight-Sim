@@ -5,6 +5,18 @@ import { DEG, G0, KT, FT, R_EARTH, clamp, lerp, approach, add, sub, scale, cross
 import { atmosphere, casFromTas } from './atmosphere.js';
 import { Engine } from './engines.js';
 
+// rolling and yawing moment per unit dynamic pressure of the rigging that trims out propeller torque
+// and p-factor of a single at cruise (75 % power at the cruise altitude and speed)
+function propRigging(d) {
+  const sp = d.speeds, atm = atmosphere((sp.cruiseAlt || 5000) * FT, 0, 101325);
+  const V = (sp.cruise || 100) * KT, q = 0.5 * atm.rho * V * V, pf = 0.75;
+  const P = d.engines.power * pf * Math.pow(atm.sigma, 1.1);
+  const rpm = 650 + 2050 * Math.sqrt(pf) + V * 3;
+  const torque = d.engines.power * pf / (Math.min(rpm, 2750) * 0.1047) * 0.5;
+  const T = 0.82 * P / V;
+  return [torque / q, 0.04 * T * d.b * 0.5 / q];
+}
+
 export class FlightModel {
   constructor(def) {
     this.def = def;
@@ -187,8 +199,11 @@ export class FlightModel {
       M = add(M, cross(e.pos, fT));
       ff += e.ff;
       if (e.type !== 'jet' && this.engines.length === 1 && e.running) {
-        // torque + p-factor: left-turning tendencies
-        M = add(M, [-e.power * e.pfrac / Math.max(e.rpm * 0.1047, 50) * 0.5, 0, -0.04 * T * d.b * 0.5 * (1 + clamp(alpha * 5, 0, 1))]);
+        // torque + p-factor: left-turning tendencies, less the fixed trim rigging (fin offset, aileron
+        // tab) that cancels them at cruise power, so they show at full power and low speed only
+        const rig = this.propRig || (this.propRig = propRigging(d));
+        M = add(M, [-e.power * e.pfrac / Math.max(e.rpm * 0.1047, 50) * 0.5 + rig[0] * qAx, 0,
+          -0.04 * T * d.b * 0.5 * (1 + clamp(alpha * 5, 0, 1)) + rig[1] * qAx]);
       }
     });
     this.fuel = Math.max(0, this.fuel - ff * dt * (env.fuelFactor ?? 1));

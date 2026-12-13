@@ -20,6 +20,17 @@ export class FCS {
   pitchPower() { const f = this.fm, d = this.def; return Math.max(1e-3, f.qbar * d.S * d.c * d.aero.Cmp / d.inertia[1]); }
   rollPower() { const f = this.fm, d = this.def; return Math.max(1e-3, f.qbar * d.S * d.b * d.aero.Clc / d.inertia[0]); }
 
+  // control feel of a conventional aircraft: stick force grows with dynamic pressure (aerodynamic
+  // hinge moments or a q-feel unit), so the same push moves the surface less at high speed. Full
+  // deflection is available up to about 1.3 VREF; above it the travel per unit input shrinks
+  // with airspeed. Aerobatic types keep their light, direct controls.
+  feel() {
+    const d = this.def;
+    if (d.category === 'Aerobatic' || d.law !== 'direct') return 1;
+    const vFull = (d.speeds.vref || d.speeds.vs * 1.3) * 1.15 * KT;
+    return Math.min(1, vFull / Math.max(this.fm.ias, 1));
+  }
+
   // pitch-rate loop. returns elevator command
   pitchRate(qcmd, dt, trimMode) {
     const f = this.fm, P = this.pitchPower();
@@ -88,7 +99,8 @@ export class FCS {
     // smooth transition between ground (direct) and flight law
     this.lawBlend = clamp(this.lawBlend + (air && f.ias > 50 * KT ? 1 : -1) * dt / (air ? 4 : 1.5), 0, 1);
     const apActive = ap && ap.engaged && ap.out;
-    const pedal = inp.yaw;
+    // the rudder travel limiter of larger aircraft works like the feel: less rudder at high speed
+    const pedal = inp.yaw * (this.law === 'direct' ? this.feel() : 1);
     const V = Math.max(f.tas, 1);
 
     // ------------------------------------------------- pitch
@@ -111,7 +123,7 @@ export class FCS {
       up = this.lawBlend * flight + (1 - this.lawBlend) * inp.pitch;
       if (!air) { this.Ip = 0; }
     } else {
-      up = inp.pitch;
+      up = inp.pitch * this.feel();
       if (this.assist && air && Math.abs(inp.pitch) < 0.05 && f.ias > d.speeds.vs * KT * 0.9) {
         // auto-trim: drive the load factor towards the value that holds the flight path
         const want = Math.cos(f.pitch) / Math.cos(clamp(f.roll, -0.6, 0.6)) - f.nz;
@@ -145,7 +157,7 @@ export class FCS {
       }
       ur = this.rollRate(pcmd, dt);
     } else {
-      ur = inp.roll; this.Ir = 0; this.rollHeld = false;
+      ur = inp.roll * (this.law === 'direct' ? this.feel() : 1); this.Ir = 0; this.rollHeld = false;
     }
 
     // ------------------------------------------------- yaw
