@@ -351,6 +351,8 @@ export class Traffic {
     a.vis.update({
       lat, lon, alt, q: qFromEuler(a.hdg, a.pitch, a.roll), gearPos: a.gear, flapFrac: a.flaps * (a.state === 'final' || a.state === 'landing' ? 0.9 : 0.4),
       gearCompress: a.spec.gear.legs.map(() => air ? 0 : 0.45), steer: 0, props: a.props,
+      engines: a.spec.engines ? Array.from({ length: a.spec.engines.count }, () => ({ n1: a.engines ? (a.v > 20 ? 85 : 22) : 0, n2: a.engines ? 60 : 0, rpm: a.engines ? (a.v > 20 ? 2000 : 1100) : 0, running: !!a.engines, reverse: a.state === 'rollout' ? 1 : 0 })) : [],
+      onGround: !air, gs: a.v || 0,
       lights: { beacon: a.engines || moving, strobe: ['lineup', 'takeoff', 'climb', 'final', 'landing', 'rollout'].includes(a.state), nav: true, landing: air || a.state === 'takeoff' || a.state === 'rollout' },
     }, dt);
   }

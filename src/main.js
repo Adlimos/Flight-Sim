@@ -356,6 +356,8 @@ function renderState(dt) {
     flapFrac: nf ? fm.flapPos / nf : 0, gearPos: fm.gearPos, spoiler: fm.spoilerPos, gearCompress: fm.gearCompress, steer: fm.tiller,
     props: fm.engines.map(e => { const rpm = e.rpm || e.n2 * 12; e.propAngle = ((e.propAngle || 0) + rpm / 60 * 2 * Math.PI * k) % (2 * Math.PI); return { angle: e.propAngle, rpm }; }),
     lights: sim.sys ? sim.sys.extLights() : sim.lights,
+    engines: fm.engines.map(e => ({ n1: e.n1 || 0, n2: e.n2 || 0, rpm: e.rpm || 0, running: e.running, reverse: e.revPos || 0 })),
+    onGround: fm.onGround, gs: Math.hypot(fm.vel[0], fm.vel[1]), trim: fm.trim, gearDown: !!fm.gearLever,
   };
 }
 // without a flight plan, tune the ILS of the runway ahead when approaching an airport

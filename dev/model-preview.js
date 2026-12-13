@@ -4,6 +4,9 @@ import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
 import { AIRCRAFT, byId } from '../src/sim/aircraft.js';
 import { AircraftVisual } from '../src/world/aircraftVisual.js';
+import { initCustomModels, setModelsBase } from '../src/models/customModels.js';
+setModelsBase('/models/');
+await initCustomModels();
 
 const viewer = new Cesium.Viewer('v', { globe: false, skyBox: false, skyAtmosphere: false, baseLayerPicker: false, geocoder: false, homeButton: false, sceneModePicker: false, navigationHelpButton: false, animation: false, timeline: false, fullscreenButton: false, infoBox: false, selectionIndicator: false, contextOptions: { webgl: { preserveDrawingBuffer: true } } });
 const scene = viewer.scene;
@@ -17,11 +20,11 @@ const views = { '34': [-0.6, 0.8, 0.28], f34: [0.72, 0.62, 0.22], side: [0, 1, 0
 window.show = async (id, view = '34', opts = {}) => {
   if (vis) vis.destroy();
   const spec = byId(id);
-  vis = new AircraftVisual(scene, spec, { noCustom: true });
+  vis = new AircraftVisual(scene, spec, { noCustom: !opts.fg });
   document.getElementById('l').textContent = `${spec.name} · ${view}`;
   for (let i = 0; i < 400 && !vis.ready; i++) await new Promise(r => setTimeout(r, 50));
-  const st = { lat, lon, alt: 100, q: q0, gearPos: opts.gear ?? 1, flapFrac: opts.flaps ?? 0, spoiler: opts.spoiler ?? 0, surf: opts.surf || {}, props: [], lights: { nav: true, beacon: true, strobe: false, landing: !!opts.landing } };
-  vis.update(st, 0.016);
+  const st = { lat, lon, alt: 100, q: q0, gearPos: opts.gear ?? 1, flapFrac: opts.flaps ?? 0, spoiler: opts.spoiler ?? 0, surf: opts.surf || {}, props: [], lights: { nav: true, beacon: true, strobe: false, landing: !!opts.landing }, steer: opts.steer ?? 0, engines: (spec.engines ? Array.from({ length: spec.engines.count }, () => ({ n1: opts.n1 ?? 0, rpm: opts.rpm ?? 0, running: !!opts.n1, reverse: opts.rev ?? 0 })) : []), onGround: true, gs: 0, gearCompress: opts.compress };
+  for (let i = 0; i < (opts.frames ?? 3); i++) vis.update(st, 0.016);
   const pos = Cesium.Cartesian3.fromRadians(lon, lat, 100);
   const d = views[view] || view, R = (opts.dist ?? 1.9) * Math.max(spec.L, spec.b);
   // view vector in body axes (x fwd, y right, z up here) -> ENU (north = fwd, east = right)

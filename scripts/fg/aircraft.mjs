@@ -1,0 +1,19 @@
+// Which FlightGear aircraft each of the app's aircraft is converted from (scripts/fg/convert.mjs).
+// dir: the aircraft's folder (FGAddon trunk/Aircraft/<dir>, or a checkout given by root)
+// model: the model XML, relative to the aircraft folder
+// defaults: values for FlightGear properties the sim does not have (evaluated once, baked in)
+// plugs: fuselage plugs to stretch a variant [{ at: x (FlightGear frame, m aft), len: m }]
+// gearOrder: FlightGear gear index -> index into the spec's gear legs
+const FGADDON = 'FlightGear FGAddon (https://sourceforge.net/p/flightgear/fgaddon/), GPL-2.0-or-later';
+export const CONFIG = {
+  b738: { dir: '737-800', model: 'Models/738.xml', livery: 'Models/Liveries-800/N737BX.xml', credit: `Boeing 737-800 model by Innis Cunningham, Michael Soitanen et al. (FlightGear 737-800), ${FGADDON}`, gearOrder: [0, 1, 2] },
+  a388: { dir: 'A380', model: 'XML/A380.xml', livery: 'XML/Liveries/house.xml', credit: `Airbus A380 model by Ampere K., Innis Cunningham, F. Dalvi, S. Hamilton et al. (FlightGear A380), ${FGADDON}`, gearOrder: [0, 1, 3] },
+  b744: { dir: '747-400', model: 'Models/747-400.xml', livery: 'Models/Liveries/BOE.xml', runtime: { 'fdm/jsbsim/fcs/rudder-pos-rad': { from: 'controls/flight/rudder', k: -0.5236 } }, credit: `Boeing 747-400 model by Gijs de Rooy et al. (FlightGear 747-400), ${FGADDON}`, gearOrder: [0, 1, 2, 3, 4] },
+  b789: { dir: '787-8', model: 'Models/787-8.xml', livery: 'Models/Liveries/BOE.xml', plugs: [{ fromMain: 10.5, len: 3.05 }, { fromMain: -7.5, len: 3.05 }], credit: `Boeing 787 model by Narendran Muraleedharan, Dwayne Gable and Nicky Ivy (FlightGear 787-8, stretched to the -9), ${FGADDON}`, gearOrder: [0, 1, 2] },
+  a320: { dir: 'A320-family', model: 'Models/A320neo-CFM.xml', textureSwap: { 'fuse-main.png': 'Models/Liveries/CFM-NEO/4k/SAS-fuselage.png', 'engine-leap1a.png': 'Models/Liveries/CFM-NEO/2k/SAS-engine.png' }, defaults: { 'options/model-options/sharklet': 1 }, credit: `Airbus A320neo model by Semir Gebran (3D, textures), Josh Davidson, Jonathan Redpath, Matthew Maring, Thorsten Herrmann et al. (FlightGear A320 Family), ${FGADDON}`, gearOrder: [0, 1, 2] },
+  atr72: { dir: 'ATR-72-500', model: 'Models/ATR-72-500.xml', defaults: { 'sim/model/livery/number-of-blades': 6, 'sim/model/livery/configuration': 'pax' }, credit: `ATR 72 model by Ryan Miller (FlightGear ATR-72-500), ${FGADDON}`, gearOrder: [0, 1, 2] },
+  kingair: { dir: 'Beechcraft-King-Air', model: 'Models/kingair.xml', runtime: { 'surface-positions/rudder-pos-norm': { from: 'controls/flight/rudder', k: -1 } }, livery: 'Models/Liveries/default.xml', credit: `Beechcraft King Air model by Emmanuel Baranger (FlightGear Beechcraft-King-Air), ${FGADDON}`, gearOrder: [0, 1, 2] },
+  f16: { dir: 'f16', model: 'Models/F-16.xml', setFile: 'f16-block-52', gearOrder: [0, 2, 1], runtime: { 'surface-positions/elevator-pos-norm': { from: 'controls/flight/elevator', k: -0.37 }, 'fdm/jsbsim/fcs/dht-right-pos-rad': { from: 'controls/flight/elevator', k: 0.37 } }, credit: `F-16 model by Erik Hofman, Martin Schmitt, Nikolai V. Chr., Richard Harrison, Josh Davidson et al. (FlightGear f16), ${FGADDON}` },
+  concorde: { dir: 'Concorde', model: 'Models/Concorde_ba.xml', runtime: { 'surface-positions/right-aileron-pos-norm': { from: 'controls/flight/aileron', k: 1 } }, credit: `Concorde model by the FlightGear Concorde developers (FlightGear Concorde), ${FGADDON}`, gearOrder: [0, 1, 1, 2, 2, 3] },
+  c172: { dir: 'c172p', root: process.env.C172P || '/home/user/c172p-team/c172p', model: 'Models/c172p.xml', runtime: { 'surface-positions/right-aileron-pos-norm': { from: 'controls/flight/aileron', k: 1 } }, credit: 'Cessna 172P model by David Megginson (original), Gilberto Agostinho, Wayne Bragg, Juan Vera del Campo et al. (C172P team, https://github.com/c172p-team/c172p), GPL-2.0-or-later', gearOrder: [0, 1, 2] },
+};

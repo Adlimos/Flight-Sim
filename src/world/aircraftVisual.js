@@ -5,19 +5,46 @@ import { loadCustomModel, customTransform, customModelInfo } from '../models/cus
 import { qrot } from '../sim/math.js';
 import { buildTugGLB } from './airportModels.js';
 import { glbBasePath } from '../models/glb.js';
+import { propValue, evalValue, evalCond } from '../models/fgProps.js';
 
 const modelCache = new Map();
 export function getModelData(spec, opts = {}) {
   const ci = !opts.noCustom && customModelInfo(spec.id);
   const key = spec.id + (opts.livery ? JSON.stringify(opts.livery) : '') + (opts.texW ? ':' + opts.texW : '') + (ci ? ':custom:' + ci.name + ci.rot : '');
-  if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(r => r ? {
-    glb: r.bytes, custom: Cesium.Matrix4.fromArray(customTransform(r.info, spec)), nodeNames: [], movers: {}, gearNodes: [], propNodes: [],
-  } : getModelData(spec, { ...opts, noCustom: true })));
+  if (ci && !modelCache.has(key)) modelCache.set(key, loadCustomModel(spec.id).then(r => {
+    if (!r) return getModelData(spec, { ...opts, noCustom: true });
+    // converted FlightGear models carry their animations and are already in the aircraft frame
+    const fg = r.info.fg ? glbExtras(r.bytes)?.fg : null;
+    if (fg) return { glb: r.bytes, custom: null, fg, nodeNames: fg.nodes.map(n => n.name), movers: {}, gearNodes: [], propNodes: [] };
+    return { glb: r.bytes, custom: Cesium.Matrix4.fromArray(customTransform(r.info, spec)), nodeNames: [], movers: {}, gearNodes: [], propNodes: [] };
+  }));
   if (!modelCache.has(key)) {
     const s = opts.livery ? { ...spec, model: { ...spec.model, livery: opts.livery } } : spec;
     modelCache.set(key, buildAircraftModel(s, { texW: opts.texW }));
   }
   return modelCache.get(key);
+}
+
+function glbExtras(buf) {
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const len = dv.getUint32(12, true);
+  const json = JSON.parse(new TextDecoder().decode(buf.subarray(20, 20 + len)));
+  return json.extras || json.asset?.extras || null;
+}
+// column-major 4x4 helpers for the FlightGear animation stacks
+const mul4 = (a, b, o = new Array(16)) => {
+  for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k * 4 + i] * b[j * 4 + k]; o[j * 4 + i] = s; }
+  return o;
+};
+const I4 = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+function rotAbout(c, d, deg) {
+  const a = deg * Math.PI / 180, s = Math.sin(a), co = Math.cos(a), t = 1 - co, [x, y, z] = d;
+  const R = [t * x * x + co, t * x * y + s * z, t * x * z - s * y, 0, t * x * y - s * z, t * y * y + co, t * y * z + s * x, 0, t * x * z + s * y, t * y * z - s * x, t * z * z + co, 0, 0, 0, 0, 1];
+  // T(c) R T(-c)
+  R[12] = c[0] - (R[0] * c[0] + R[4] * c[1] + R[8] * c[2]);
+  R[13] = c[1] - (R[1] * c[0] + R[5] * c[1] + R[9] * c[2]);
+  R[14] = c[2] - (R[2] * c[0] + R[6] * c[1] + R[10] * c[2]);
+  return R;
 }
 
 const scratchM = new Cesium.Matrix4(), scratchR = new Cesium.Matrix3();
@@ -87,6 +114,7 @@ export class AircraftVisual {
     this.lastMM = Cesium.Matrix4.clone(mm, this.lastMM);
     this.model.modelMatrix = this.data?.custom ? Cesium.Matrix4.multiply(mm, this.data.custom, new Cesium.Matrix4()) : Cesium.Matrix4.clone(mm, this.model.modelMatrix);
     if (!this.ready) return;
+    if (this.data.fg) { this.updateFG(st, dt); return; }
     const n = this.nodes, mv = this.data.movers;
     const setHinge = (name, ang) => { const m = mv[name]; if (m && n[name]) n[name].matrix = hingeMatrix(m.axis, ang, new Cesium.Matrix4()); };
     const up = st.surf?.up || 0, ur = st.surf?.ur || 0, uy = st.surf?.uy || 0;
@@ -165,6 +193,36 @@ export class AircraftVisual {
     if (n.beacon) n.beacon.show = L.beacon && (this.t % 1.2) < 0.12;
     if (n.strobe) { const s = this.t % 1.4; n.strobe.show = L.strobe && (s < 0.05 || (s > 0.15 && s < 0.2)); }
     if (n.landing) n.landing.show = !!L.landing;
+  }
+  // FlightGear model: evaluate every animation once, then compose each node's stack (outer first)
+  updateFG(st, dt) {
+    const fg = this.data.fg, spec = this.spec;
+    const ctx = { ...st, legs: spec.gear.legs, fgGearOrder: fg.gearOrder, fgCompScale: fg.compScale, t: this.t };
+    const cache = new Map();
+    const get = p => { if (!cache.has(p)) cache.set(p, propValue(p, ctx, fg.overrides) ?? 0); return cache.get(p); };
+    this.fgSpin ??= new Float64Array(fg.anims.length);
+    const mats = new Array(fg.anims.length), vis = new Array(fg.anims.length);
+    fg.anims.forEach((a, i) => {
+      switch (a.type) {
+        case 'const': mats[i] = a.m; break;
+        case 'rotate': mats[i] = rotAbout(a.center, a.axis, evalValue(a.v, get)); break;
+        case 'translate': { const o = evalValue(a.v, get); mats[i] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, a.axis[0] * o, a.axis[1] * o, a.axis[2] * o, 1]; break; }
+        case 'spin': this.fgSpin[i] = (this.fgSpin[i] + evalValue(a.v, get) * 6 * dt) % 360; mats[i] = rotAbout(a.center, a.axis, this.fgSpin[i]); break;
+        case 'select': vis[i] = evalCond(a.cond, get); break;
+      }
+    });
+    for (const nd of fg.nodes) {
+      const node = this.nodes[nd.name];
+      if (!node) continue;
+      let M = I4, show = true;
+      for (const i of nd.stack) {
+        if (vis[i] === false) show = false;
+        if (mats[i]) M = mul4(M, mats[i]);
+      }
+      node.show = show;
+      // the node's own matrix (mesh quantization offset/scale) stays innermost
+      if (show) node.matrix = Cesium.Matrix4.multiply(Cesium.Matrix4.fromColumnMajorArray(M), node.originalMatrix, new Cesium.Matrix4());
+    }
   }
   destroy() { this.destroyed = true; if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
 }

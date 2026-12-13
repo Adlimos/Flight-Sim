@@ -4,6 +4,8 @@
 const DB = 'flightsim-models', STORE = 'models';
 let index = {}; // id -> { name, rot, box }
 const cache = new Map();
+let base = './models/';
+export const setModelsBase = b => { base = b; };
 
 function idb() {
   return new Promise((res, rej) => {
@@ -21,11 +23,22 @@ export async function initCustomModels() {
   try { index = JSON.parse(localStorage.getItem('flightsim.models') || '{}'); } catch { index = {}; }
   // also pick up models shipped with the site: public/models/<id>.glb listed in models/index.json
   try {
-    const r = await fetch('./models/index.json');
-    if (r.ok) for (const [id, v] of Object.entries(await r.json())) if (!index[id]) index[id] = { ...v, shipped: true };
+    const r = await fetch(base + 'index.json');
+    if (r.ok) shipped = await r.json();
   } catch {}
+  for (const [id, v] of Object.entries(shipped)) if (!index[id] && !off().includes(id)) index[id] = { ...v, shipped: true };
 }
+let shipped = {};
+// shipped models the player switched off (back to the built-in model)
+const off = () => { try { return JSON.parse(localStorage.getItem('flightsim.models.off') || '[]'); } catch { return []; } };
+const setOff = l => localStorage.setItem('flightsim.models.off', JSON.stringify([...new Set(l)]));
 export const customModelInfo = id => index[id] || null;
+export const shippedModelInfo = id => shipped[id] || null;
+export function useShippedModel(id) {
+  if (!shipped[id]) return;
+  setOff(off().filter(x => x !== id));
+  index[id] = { ...shipped[id], shipped: true }; cache.delete(id); saveIndex();
+}
 function saveIndex() { const own = Object.fromEntries(Object.entries(index).filter(([, v]) => !v.shipped)); localStorage.setItem('flightsim.models', JSON.stringify(own)); }
 
 export async function importCustomModel(id, file, meta) {
@@ -40,6 +53,7 @@ export async function importCustomModel(id, file, meta) {
 }
 export async function removeCustomModel(id) {
   if (!index[id]?.shipped) await tx('readwrite', st => st.delete(id));
+  else setOff([...off(), id]);
   delete index[id]; cache.delete(id); saveIndex();
 }
 export async function loadCustomModel(id) {
@@ -47,7 +61,7 @@ export async function loadCustomModel(id) {
   if (!info) return null;
   if (!cache.has(id)) cache.set(id, (async () => {
     let bytes;
-    if (info.shipped) bytes = new Uint8Array(await (await fetch(`./models/${id}.glb`)).arrayBuffer());
+    if (info.shipped) bytes = new Uint8Array(await (await fetch(`${base}${id}.glb`)).arrayBuffer());
     else bytes = await tx('readonly', st => st.get(id));
     if (!bytes) return null;
     info.box ??= glbBounds(bytes);

@@ -47,9 +47,18 @@ The workflow in `.github/workflows/pages.yml` builds the site and publishes it o
 One-time setup in the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 After that, each push redeploys within a couple of minutes (watch it under the **Actions** tab).
 
-## Your own 3D models
+## Aircraft models
 
-Settings → **Your own 3D models** imports a `.glb` file for any aircraft; it is stored in your
+Most aircraft use models converted from the [FlightGear](https://www.flightgear.org/) flight
+simulator. Their gear, doors, flaps, slats, spoilers, control surfaces, fans and propellers move
+with the sim. These models are GPL-licensed; the authors and changes are listed in
+[public/models/CREDITS.md](public/models/CREDITS.md). The converter is in `scripts/fg`. The
+Extra 330 and Embraer E175 have no FlightGear model and keep the built-in models.
+Settings → **Aircraft models** can switch any aircraft back to its built-in model.
+
+### Your own 3D models
+
+Settings → **Aircraft models** imports a `.glb` file for any aircraft; it is stored in your
 browser only. To ship models with the site for everyone, put `<aircraft-id>.glb` in
 `public/models/` and list it in `public/models/index.json`, for example
 `{ "a320": { "name": "a320.glb", "rot": 90 } }`. Free CC0 / CC-BY aircraft models can be found on

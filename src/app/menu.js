@@ -7,7 +7,7 @@ import { BINDINGS } from './input.js';
 import { DEG, FT, NM, distance } from '../sim/math.js';
 const STAND_KIND = { B: 'light aircraft', C: 'narrow-body', E: 'wide-body', F: 'A380 size' };
 import { suggestCruise } from './route.js';
-import { customModelInfo, importCustomModel, removeCustomModel } from '../models/customModels.js';
+import { customModelInfo, importCustomModel, removeCustomModel, shippedModelInfo, useShippedModel } from '../models/customModels.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmtWind = w => w.windKt < 1 ? 'Calm' : `${String(Math.round(w.windDir)).padStart(3, '0')}° at ${w.windKt} kt${w.gustKt ? `, gusts ${w.windKt + w.gustKt}` : ''}`;
@@ -75,7 +75,7 @@ export class Menu {
       return `<button class="ac-card ${a.id === f.aircraft ? 'sel' : ''}" data-id="${a.id}">
         <svg class="ac-sil" viewBox="-1 -1 2 2" aria-hidden="true">${silhouette(a)}</svg>
         <span class="ac-name">${esc(a.name)}</span>
-        <span class="ac-cat">${esc(a.category)}${a.advanced ? ' · full cockpit' : ''}${customModelInfo(a.id) ? ' · custom model' : ''}</span>
+        <span class="ac-cat">${esc(a.category)}${a.advanced ? ' · full cockpit' : ''}${customModelInfo(a.id) ? (customModelInfo(a.id).fg ? ' · FlightGear model' : ' · custom model') : ''}</span>
         <span class="ac-stats"><span><b>${sp.cruise}</b> kt</span><span><b>${(sp.ceiling / 1000).toFixed(0)}k</b> ft</span><span><b>${a.engines.count || a.engines.pos.length}</b> ${a.engines.type === 'jet' ? 'jet' : a.engines.type === 'turboprop' ? 'turboprop' : 'piston'}</span><span>${a.autopilot ? 'Autopilot' : 'No autopilot'}</span></span>
       </button>`;
     }).join('')}</div><p class="note">${esc(byId(f.aircraft).desc || '')}</p>`;
@@ -221,9 +221,9 @@ export class Menu {
       <button class="apply">Apply map settings</button>
       <h3>Sound</h3>
       <label>Volume <input type="range" min="0" max="1" step="0.05" value="${this.S.audio.volume}" class="vol"></label>
-      <h3>Your own 3D models</h3>
-      <p class="note">Drop in a .glb aircraft model (for example a free model from Sketchfab or Poly Pizza) and it replaces the built-in model for that aircraft. It is scaled to the real length automatically.</p>
-      <div class="models">${AIRCRAFT.map(a => { const c = customModelInfo(a.id); return `<div class="model-row"><span>${esc(a.short)}</span><span class="dim">${c ? esc(c.name) : 'Built-in model'}</span>${c ? `<label>Nose points along <select data-rot="${a.id}">${[[90, '+Z (glTF standard)'], [270, '−Z'], [0, '+X'], [180, '−X']].map(([r, t]) => `<option value="${r}" ${c.rot === r ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="link" data-rm="${a.id}">Remove</button>` : `<label class="file">Import .glb<input type="file" accept=".glb,model/gltf-binary" data-imp="${a.id}"></label>`}</div>`; }).join('')}</div>
+      <h3>Aircraft models</h3>
+      <p class="note">Most aircraft use models from the FlightGear project, with their gear, doors, control surfaces, flaps and engines animated. They are free software under the GPL; the authors are listed in <a href="models/CREDITS.md" target="_blank" rel="noopener">the model credits</a>. You can also drop in your own .glb model (for example a free one from Sketchfab or Poly Pizza) to replace the model for an aircraft; it is scaled to the real length automatically.</p>
+      <div class="models">${AIRCRAFT.map(a => { const c = customModelInfo(a.id); return `<div class="model-row"><span>${esc(a.short)}</span><span class="dim">${c ? esc(c.fg ? 'FlightGear model (GPL)' : c.name) : 'Built-in model'}</span>${c?.fg ? `<button class="link" data-rm="${a.id}">Use built-in</button>` : !c && shippedModelInfo(a.id) ? `<button class="link" data-fg="${a.id}">Use FlightGear model</button><label class="file">Import .glb<input type="file" accept=".glb,model/gltf-binary" data-imp="${a.id}"></label>` : c ? `<label>Nose points along <select data-rot="${a.id}">${[[90, '+Z (glTF standard)'], [270, '−Z'], [0, '+X'], [180, '−X']].map(([r, t]) => `<option value="${r}" ${c.rot === r ? 'selected' : ''}>${t}</option>`).join('')}</select></label><button class="link" data-rm="${a.id}">Remove</button>` : `<label class="file">Import .glb<input type="file" accept=".glb,model/gltf-binary" data-imp="${a.id}"></label>`}</div>`; }).join('')}</div>
       <h3>Keys</h3>
       <div class="keys">${BINDINGS.map(g => `<div><h4>${g.group}</h4><dl>${g.items.map(([, label, keys]) => `<dt>${label}</dt><dd>${keys.slice(0, 2).map(k => `<kbd>${k.replace('Key', '').replace('Digit', '').replace('Arrow', '').replace('Numpad', 'Num ').replace('Equal', '=').replace('Minus', '−').replace('Slash', '/').replace('Period', '.').replace('Bracket', '').replace('Escape', 'Esc')}</kbd>`).join(' ')}</dd>`).join('')}</dl></div>`).join('')}
         <div><h4>Mouse and controller</h4><dl><dt>Look / orbit</dt><dd>Drag</dd><dt>Zoom</dt><dd>Wheel</dd><dt>Reset view</dt><dd>Double-click</dd><dt>Controller</dt><dd>Left stick flies, right stick rudder and throttle, triggers brake, A gear, X/Y flaps</dd></dl></div></div>`;
@@ -235,6 +235,7 @@ export class Menu {
       try { await importCustomModel(inp.dataset.imp, file); this.changed('model'); this.renderPane(); }
       catch (e) { alert('That file could not be used: ' + e.message); }
     });
+    p.querySelectorAll('[data-fg]').forEach(b => b.onclick = () => { useShippedModel(b.dataset.fg); this.changed('model'); this.renderPane(); });
     p.querySelectorAll('[data-rm]').forEach(b => b.onclick = async () => { await removeCustomModel(b.dataset.rm); this.changed('model'); this.renderPane(); });
     p.querySelectorAll('[data-rot]').forEach(s => s.onchange = async () => { const c = customModelInfo(s.dataset.rot); c.rot = +s.value; await importCustomModel(s.dataset.rot, null, c); this.changed('model'); });
   }

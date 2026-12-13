@@ -1,1 +1,42 @@
-{}
+{
+ "b738": {
+  "name": "FlightGear Boeing 737-800",
+  "fg": true
+ },
+ "a388": {
+  "name": "FlightGear Airbus A380",
+  "fg": true
+ },
+ "b744": {
+  "name": "FlightGear Boeing 747-400",
+  "fg": true
+ },
+ "b789": {
+  "name": "FlightGear Boeing 787",
+  "fg": true
+ },
+ "a320": {
+  "name": "FlightGear Airbus A320neo",
+  "fg": true
+ },
+ "atr72": {
+  "name": "FlightGear ATR 72",
+  "fg": true
+ },
+ "kingair": {
+  "name": "FlightGear Beechcraft King Air",
+  "fg": true
+ },
+ "f16": {
+  "name": "FlightGear F-16",
+  "fg": true
+ },
+ "concorde": {
+  "name": "FlightGear Concorde",
+  "fg": true
+ },
+ "c172": {
+  "name": "FlightGear Cessna 172P",
+  "fg": true
+ }
+}
