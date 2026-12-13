@@ -248,6 +248,12 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 .glass-nd-ctl output { min-width: 42px; text-align: center; }
 body.glass-on .hud-pfd, body.glass-on .hud-strip { display: none; }
 body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
+.hud-dock { position: absolute; top: 12px; right: 14px; display: flex; gap: 4px; padding: 4px; background: rgba(30, 41, 51, .85); border: 1px solid var(--edge); border-radius: 8px; backdrop-filter: blur(6px); z-index: 3; pointer-events: auto; }
+.hud-dock button { display: flex; align-items: center; gap: 6px; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 4px 8px; font-family: var(--cond); font-weight: 600; font-size: .92rem; color: var(--ink-2); }
+.hud-dock button:hover { color: var(--ink); border-color: var(--edge); background: var(--panel); }
+.hud-dock button.on { color: var(--ink); background: var(--panel); border-color: var(--cyan); }
+.hud-dock kbd { font-family: var(--cond); font-size: .72rem; color: var(--ink-3); border: 1px solid var(--edge); border-radius: 3px; padding: 0 4px; line-height: 1.3; }
+@media (max-width: 900px) { .hud-dock kbd { display: none; } .hud-dock button { padding: 4px 6px; } }
 .hud-top { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; font-family: var(--cond); font-size: 1rem; color: var(--ink-2); background: rgba(30, 41, 51, .75); padding: 4px 14px; border-radius: 999px; white-space: nowrap; }
 .hud-top .ac { color: var(--ink); }
 .hud-top .stall { color: #fff; background: var(--red); padding: 0 8px; border-radius: 3px; }
@@ -320,7 +326,7 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 @media (max-width: 760px) { .mappanel { inset: 48px 0 0; grid-template-columns: 1fr; grid-template-rows: 55% 45%; border-radius: 0; } .fp-side { border-left: 0; border-top: 1px solid var(--edge); } }
 
 /* ------------------------------------------------------------ ATC radio (T) */
-.atc { position: fixed; right: 16px; top: 64px; z-index: 28; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 300px); display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.atc { position: fixed; right: 16px; top: 60px; z-index: 28; width: min(400px, calc(100vw - 32px)); max-height: calc(100vh - 300px); display: flex; flex-direction: column; background: var(--panel-2); border: 1px solid var(--edge); border-radius: 6px; box-shadow: 0 10px 30px rgba(0,0,0,.4); }
 .atc[hidden] { display: none; }
 .atc header { position: relative; padding: 10px 48px 10px 14px; border-bottom: 1px solid var(--edge); background: var(--panel); border-radius: 6px 6px 0 0; }
 .atc .freq { display: flex; align-items: baseline; gap: 10px; }

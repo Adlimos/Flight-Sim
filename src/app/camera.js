@@ -58,7 +58,7 @@ export class CameraRig {
       pos = toW(...st.eye);
       const cy = Math.cos(this.head.yaw), sy = Math.sin(this.head.yaw), cp = Math.cos(this.head.pitch), sp = Math.sin(this.head.pitch);
       dir = C3.normalize(dirW(cp * cy, cp * sy, -sp), new C3());
-      upv = C3.normalize(dirW(sp * cy, sp * sy, cp), new C3());
+      upv = C3.normalize(dirW(-sp * cy, -sp * sy, -cp), new C3()); // body z is down: up is -z
       // remove roll from the eye a little (head stabilisation)
       cam.frustum.near = 0.1;
     } else if (this.mode === 'chase') {

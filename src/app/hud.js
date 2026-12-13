@@ -25,6 +25,14 @@ export class HUD {
     // top bar
     this.top = h('div', 'hud-top');
     this.el.appendChild(this.top);
+    // dock: always on screen, even with the HUD hidden, so the radio, map and views are easy to find
+    this.dock = h('nav', 'hud-dock');
+    this.dock.setAttribute('aria-label', 'Flight tools');
+    const tools = [['atc', 'Radio', 'T', 'ATC radio'], ['map', 'Map', 'M', 'Map and flight plan'], ['camera', 'View', 'C', 'Next camera view'],
+      ['panel', 'Panels', 'Tab', 'Cockpit panels'], ['hud', 'HUD', 'H', 'Show or hide the HUD'], ['help', 'Keys', 'K', 'Key help'], ['menu', 'Menu', 'Esc', 'Main menu']];
+    this.dock.innerHTML = tools.filter(([a]) => a !== 'panel' || sim.advanced).map(([a, label, key, title]) => `<button data-act="${a}" title="${title} (${key})">${label}<kbd>${key}</kbd></button>`).join('');
+    this.dock.addEventListener('click', e => { const b = e.target.closest('button'); if (b) { this.actions(b.dataset.act); b.blur(); } });
+    root.appendChild(this.dock);
     // messages
     this.msgs = h('div', 'hud-msgs'); root.appendChild(this.msgs);
     this.center = h('div', 'hud-center'); root.appendChild(this.center);
@@ -39,6 +47,7 @@ export class HUD {
     this.lastStrip = 0;
   }
   setVisible(v) { this.visible = v; this.el.style.display = v ? '' : 'none'; }
+  setActive(act, on) { this.dock.querySelector(`[data-act=${act}]`)?.classList.toggle('on', !!on); }
   message(t, tone = '') {
     const m = h('div', 'msg ' + tone, t);
     this.msgs.appendChild(m);

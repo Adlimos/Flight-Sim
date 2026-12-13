@@ -121,6 +121,7 @@ const menu = new Menu($('#ui'), {
   onSave: () => saveSettings(S),
   onChange: what => {
     if (what === 'weather') { weather.set(S.weather); }
+    if (what === 'hud') hud?.setVisible(S.ui.hud !== false);
     if (what === 'audio') { audio.vol = S.audio.volume; if (audio.master) audio.master.gain.value = S.audio.volume; }
     if (mode === 'menu' && ['aircraft', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
   },
@@ -252,7 +253,7 @@ async function startFlight() {
   preview?.vis.destroy(); preview = null;
   rig.setMode(sim.advanced ? 'cockpit' : 'chase');
   hud = new HUD($('#hud'), sim, act => doAction(act));
-  hud.setVisible(S.ui.hud && !sim.advanced);
+  hud.setVisible(S.ui.hud !== false);
   const msg = m => hud?.message(m);
   if (sim.advanced) cockpit = new Cockpit($('#cockpit'), sim, { audio, onMsg: msg });
   glass = new GlassPanel($('#cockpit'), sim, { db });
@@ -267,8 +268,8 @@ async function startFlight() {
     else if (type === 'touchdown') { hud?.showLanding(data); audio.thump(clamp(data.fpm / 600, 0.15, 1), 60); atc?.onTouchdown(data); }
     else if (type === 'crash') { audio.play('crash'); hud?.showCrash(data.reason, restart, toMenu); }
   });
-  mode = 'flying';
-  if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState };
+  mode = 'flying'; visOff = visOffTarget = 0;
+  if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState, terrainH, viewer };
   setLoading('');
   if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
   msg(where.air ? (!sim.ap.hasAP ? `In the air. The ${spec.short} has no autopilot: hand fly it.` : sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
@@ -322,7 +323,7 @@ function doAction(act) {
   switch (act) {
     case 'camera': msgOut('View: ' + rig.next()); break;
     case 'cockpit': case 'chase': case 'tower': case 'flyby': rig.setMode(act); break;
-    case 'hud': S.ui.hud = !S.ui.hud; hud.setVisible(S.ui.hud); saveSettings(S); break;
+    case 'hud': S.ui.hud = S.ui.hud === false; hud.setVisible(S.ui.hud); msgOut(S.ui.hud ? 'HUD on' : 'HUD hidden. H or the HUD button brings it back.'); saveSettings(S); break;
     case 'pause': sim.paused = !sim.paused; msgOut(sim.paused ? 'Paused' : 'Resumed'); break;
     case 'map': mapPanel?.toggle(); break;
     case 'atc': atc ? atc.toggle() : msgOut('ATC is turned off in the menu (Mode)'); break;
@@ -362,16 +363,40 @@ scene.preUpdate.addEventListener(() => {
   traffic?.update(simDt, now);
   atc?.update(simDt);
   hud?.update(dt);
+  // the HUD follows the setting, but steps aside while the A320's own cockpit panels are open
+  if (hud) { const want = S.ui.hud !== false && !cockpit?.visible; if (hud.visible !== want) hud.setVisible(want); hud.setActive('hud', S.ui.hud !== false); }
+  hud?.setActive('atc', atc?.open); hud?.setActive('map', mapPanel?.open); hud?.setActive('panel', cockpit?.visible);
   cockpit?.update(dt);
   mapPanel?.update(dt);
   audio.update(sim, inside);
   autoTune(dt);
 });
+// The flight model stands on the sampled elevation data, but the ground you see is Cesium's rendered
+// terrain mesh, whose triangles (at the level of detail loaded right now) can sit a metre or more
+// above or below those samples: wheels sank into the apron or hovered over it. Near the ground the
+// aircraft is drawn shifted by that difference so the wheels touch the visible surface.
+let visOff = 0, visOffTarget = 0, visOffT = 0;
+const visCarto = new Cesium.Cartographic();
+function renderOffset(dt, fm) {
+  if ((visOffT -= dt) <= 0) {
+    visOffT = 0.25;
+    visOffTarget = 0;
+    if (fm.agl < 80 && viewer._terrainKind !== 'none') {
+      visCarto.longitude = fm.lon; visCarto.latitude = fm.lat; visCarto.height = 0;
+      const r = viewer.scene.globe.getHeight(visCarto), s = terrainH(fm.lat, fm.lon);
+      // a wildly different value means the tile under the aircraft is not the detailed one yet
+      if (r !== undefined && s !== undefined && Math.abs(r - s) < 8) visOffTarget = r - s;
+    }
+  }
+  const fade = clamp(1 - fm.agl / 80, 0, 1);
+  visOff += (visOffTarget * fade - visOff) * Math.min(1, dt * 3);
+  return visOff;
+}
 function renderState(dt) {
   const fm = sim.fm, nf = sim.spec.flaps.length - 1;
   const k = sim.paused ? 0 : dt * sim.rate;
   return {
-    lat: fm.lat, lon: fm.lon, alt: fm.alt + sim.geoid, q: fm.q, surf: fm.surf,
+    lat: fm.lat, lon: fm.lon, alt: fm.alt + sim.geoid + renderOffset(dt, fm), q: fm.q, surf: fm.surf,
     flapFrac: nf ? fm.flapPos / nf : 0, gearPos: fm.gearPos, spoiler: fm.spoilerPos, gearCompress: fm.gearCompress, steer: fm.tiller,
     props: fm.engines.map(e => { const rpm = e.rpm || e.n2 * 12; e.propAngle = ((e.propAngle || 0) + rpm / 60 * 2 * Math.PI * k) % (2 * Math.PI); return { angle: e.propAngle, rpm }; }),
     lights: sim.sys ? sim.sys.extLights() : sim.lights,

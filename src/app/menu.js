@@ -220,12 +220,16 @@ export class Menu {
       <h3>Around you</h3>
       <label>AI traffic <select class="traffic">${['off', 'light', 'normal', 'busy'].map(x => `<option value="${x}" ${f.traffic === x ? 'selected' : ''}>${{ off: 'Off', light: 'Light', normal: 'Normal', busy: 'Busy' }[x]}</option>`).join('')}</select></label>
       <label class="check"><input type="checkbox" class="atc" ${f.atc ? 'checked' : ''}> Air traffic control</label>
-      <label class="check"><input type="checkbox" class="voice" ${f.voice ? 'checked' : ''}> Spoken ATC and callouts</label>`;
+      <label class="check"><input type="checkbox" class="voice" ${f.voice ? 'checked' : ''}> Spoken ATC and callouts</label>
+      <p class="hint">In flight, open the radio with <kbd>T</kbd> or the Radio button at the top right.</p>
+      <h3>Screen</h3>
+      <label class="check"><input type="checkbox" class="hudopt" ${this.S.ui.hud !== false ? 'checked' : ''}> Show the HUD (speed, altitude, engines and autopilot) in every view</label>`;
     p.querySelectorAll('.mode').forEach(b => b.onclick = () => { f.mode = b.dataset.m; this.changed('mode'); this.renderPane(); });
     p.querySelector('.cd').onchange = e => { f.coldDark = e.target.checked; this.changed('mode'); };
     p.querySelector('.traffic').onchange = e => { f.traffic = e.target.value; this.changed('traffic'); };
     p.querySelector('.atc').onchange = e => { f.atc = e.target.checked; this.changed('atc'); };
     p.querySelector('.voice').onchange = e => { f.voice = e.target.checked; this.changed('voice'); };
+    p.querySelector('.hudopt').onchange = e => { this.S.ui.hud = e.target.checked; this.changed('hud'); };
   }
 
   // ------------------------------------------------------------------ settings
