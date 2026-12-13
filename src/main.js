@@ -22,6 +22,7 @@ import { Audio } from './app/audio.js';
 import { Menu } from './app/menu.js';
 import { buildRoute } from './app/route.js';
 import { MapPanel } from './app/mapPanel.js';
+import { worldBaseReady } from './app/worldBase.js';
 import { ATC } from './app/atc.js';
 import { OSMBuildings } from './world/osmBuildings.js';
 import { Traffic } from './app/traffic.js';
@@ -41,7 +42,7 @@ await initCustomModels();
 const viewer = await createViewer($('#globe'), S.map);
 const scene = viewer.scene, globe = scene.globe;
 setLoading('Loading 9,500 airports');
-const db = await new AirportDB().load();
+const [db] = await Promise.all([new AirportDB().load(), worldBaseReady]);
 const airports = new AirportRenderer(viewer, db, { heightAt: (lat, lon) => heightSampler(lat, lon) });
 const input = new Input();
 const audio = new Audio();
@@ -267,6 +268,7 @@ async function startFlight() {
     else if (type === 'crash') { audio.play('crash'); hud?.showCrash(data.reason, restart, toMenu); }
   });
   mode = 'flying';
+  if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState };
   setLoading('');
   if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
   msg(where.air ? (sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')

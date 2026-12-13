@@ -67,4 +67,4 @@ Poly Pizza, Sketchfab (filter by downloadable + license) and Quaternius.
 ## Data
 
 Imagery © Esri World Imagery; terrain from the AWS Terrain Tiles (Terrarium); 3D buildings
-© OpenStreetMap contributors via Overpass; airport and navaid data from OurAirports (public domain).
+© OpenStreetMap contributors via Overpass; airport and navaid data from OurAirports (public domain); the world map outline from Natural Earth (public domain, built by `scripts/build-worldmap.mjs`).

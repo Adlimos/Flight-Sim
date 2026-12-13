@@ -1,6 +1,7 @@
 // World map for the menu: browse every airport on a Web-Mercator chart and click one to make it the
 // departure or the destination. Shows the planned great-circle route between the two.
-import { BASES, drawTiles, mx, my, unx, uny } from './mapPanel.js';
+import { BASES, drawTiles, tileEpoch, mx, my } from './mapPanel.js';
+import { drawWorldBase } from './worldBase.js';
 import { NM, distance } from '../sim/math.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -28,10 +29,10 @@ export class WorldMap {
     this.el = document.createElement('div');
     this.el.className = 'worldmap';
     this.el.innerHTML = `<canvas aria-label="World map of airports"></canvas>
-      <div class="wm-head"><b></b><span>Drag to pan, scroll to zoom. Large airports show first; zoom in for smaller fields.</span></div>
+      <div class="wm-head"><b></b><span>Drag to pan, scroll to zoom. Zoom in for smaller airports.</span></div>
       <div class="wm-tools"><button data-z="1" aria-label="Zoom in">+</button><button data-z="-1" aria-label="Zoom out">−</button><button class="wm-world">Whole world</button></div>
       <div class="wm-tip" hidden></div>
-      <div class="map-credit">Base map © Esri</div>
+      <div class="map-credit">Natural Earth · base map © Esri</div>
       <button class="close" aria-label="Close world map">×</button>`;
     root.appendChild(this.el);
     this.canvas = this.el.querySelector('canvas');
@@ -139,9 +140,18 @@ export class WorldMap {
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
     const W = r.width, H = r.height, base = BASES.dark;
     this.cx = ((this.cx % 256) + 256) % 256;
-    g.fillStyle = base.bg; g.fillRect(0, 0, W, H);
-    drawTiles(g, base.base, base.max, this.zoom, this.cx, this.cy, W, H);
-    if (this.zoom >= 3) drawTiles(g, base.labels, 16, this.zoom, this.cx, this.cy, W, H);
+    // redraw only when something changed: the view, the hover, the selection, a tile arriving or fading in
+    const f0 = this.S.flight;
+    const key = [this.cx, this.cy, this.zoom, W, H, this.hover?.ident, f0.airport, f0.dest, tileEpoch.n].join();
+    const now = performance.now();
+    if (key === this.lastKey && now > (this.fadeUntil || 0)) return;
+    if (tileEpoch.n !== this.lastEpoch) { this.lastEpoch = tileEpoch.n; this.fadeUntil = now + 300; }
+    this.lastKey = key;
+    const based = drawWorldBase(g, this.zoom, this.cx, this.cy, W, H, dpr);
+    if (!based) this.lastKey = null; // keep trying until the base map has loaded
+    // street-level detail from the online tiles once zoomed in; the vector base shows until they arrive
+    // (blended in between zoom 5 and 7 so the two styles cross-fade rather than pop)
+    if (this.zoom >= 5) drawTiles(g, base.base, base.max, this.zoom, this.cx, this.cy, W, H, this.zoom >= 7, Math.min(1, (this.zoom - 5) / 2 + 0.25));
     const f = this.S.flight, dep = this.db.get(f.airport), dest = f.dest && this.db.get(f.dest);
     // airports: dots, larger for the big ones; names where they fit
     // keep names clear of the heading, the close button and the zoom buttons

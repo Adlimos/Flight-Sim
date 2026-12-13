@@ -210,7 +210,8 @@ export class AirportRenderer {
       // ground heights: wait (a few seconds at most) for the terrain under the airport
       const hAt = (x, y) => { const [la, lo] = P.toGeo(x, y); return this.heightAt?.(la, lo); };
       let h0;
-      for (let i = 0; i < 40 && (h0 = hAt(0, 0)) === undefined && this.heightAt; i++) await new Promise(r => setTimeout(r, 150));
+      // (Cesium World Terrain needs a few tile round trips to reach its most detailed level)
+      for (let i = 0; i < 100 && (h0 = hAt(0, 0)) === undefined && this.heightAt; i++) await new Promise(r => setTimeout(r, 150));
       if (rec.dead) return;
       const R = 6371000;
       const groundAt = (x, y) => {

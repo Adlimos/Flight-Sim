@@ -3,6 +3,7 @@
 import { DEG, FT, KT, NM, distance, bearing, wrap360 } from '../sim/math.js';
 import { BINDINGS } from './input.js';
 import { suggestCruise } from './route.js';
+import { drawWorldBase } from './worldBase.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const ESRI = 'https://services.arcgisonline.com/ArcGIS/rest/services/';
@@ -13,11 +14,13 @@ export const BASES = {
   topo: { name: 'Terrain', base: 'World_Topo_Map', labels: null, bg: '#dfe3da', max: 18 },
 };
 const tiles = new Map();
+// bumped whenever a tile arrives, so idle maps know to redraw
+export const tileEpoch = { n: 0 };
 function tileImg(layer, z, x, y) {
   const k = `${layer}/${z}/${y}/${x}`;
   let im = tiles.get(k);
   if (!im) {
-    im = new Image(); im.crossOrigin = 'anonymous'; im.onerror = () => { im.failed = true; }; im.src = `${ESRI}${layer}/MapServer/tile/${z}/${y}/${x}`;
+    im = new Image(); im.crossOrigin = 'anonymous'; im.onerror = () => { im.failed = true; }; im.onload = () => { im.at = performance.now(); tileEpoch.n++; }; im.src = `${ESRI}${layer}/MapServer/tile/${z}/${y}/${x}`;
     tiles.set(k, im);
     if (tiles.size > 600) tiles.delete(tiles.keys().next().value);
   } else { tiles.delete(k); tiles.set(k, im); } // keep recently used tiles
@@ -25,7 +28,7 @@ function tileImg(layer, z, x, y) {
 }
 const peekTile = (layer, z, x, y) => tiles.get(`${layer}/${z}/${y}/${x}`);
 // raster tiles for a view centred on pixel (cx, cy) of the zoom-0 world, with lower-zoom parents filling in
-export function drawTiles(g, layer, maxZ, zoom, cx, cy, W, H) {
+export function drawTiles(g, layer, maxZ, zoom, cx, cy, W, H, parents = true, alpha = 1) {
   const s = Math.pow(2, zoom);
   const tz = Math.max(1, Math.min(maxZ, Math.round(zoom))), k = Math.pow(2, tz), ts = 256 * s / k, n = 1 << tz;
   const x0 = Math.floor(cx * k / 256 - W / 2 / ts), y0 = Math.floor(cy * k / 256 - H / 2 / ts);
@@ -33,10 +36,14 @@ export function drawTiles(g, layer, maxZ, zoom, cx, cy, W, H) {
     if (j < 0 || j >= n) continue;
     const xi = ((i % n) + n) % n, dx = (i * 256 / k - cx) * s + W / 2, dy = (j * 256 / k - cy) * s + H / 2;
     const im = tileImg(layer, tz, xi, j);
-    if (im.complete && !im.failed && im.naturalWidth) { g.drawImage(im, dx, dy, ts + 0.5, ts + 0.5); continue; }
-    for (let up = 1; up <= 4 && tz - up >= 0; up++) {
+    if (im.complete && !im.failed && im.naturalWidth) {
+      const a = alpha * Math.min(1, (performance.now() - (im.at ?? 0)) / 250);
+      if (a < 1) { g.globalAlpha = a; g.drawImage(im, dx, dy, ts + 0.5, ts + 0.5); g.globalAlpha = 1; } else g.drawImage(im, dx, dy, ts + 0.5, ts + 0.5);
+      continue;
+    }
+    if (parents) for (let up = 1; up <= 4 && tz - up >= 0; up++) {
       const pz = tz - up, f = 1 << up, px = Math.floor(xi / f), py = Math.floor(j / f), pim = peekTile(layer, pz, px, py);
-      if (pim && pim.complete && !pim.failed && pim.naturalWidth) { const sz = 256 / f; g.drawImage(pim, (xi - px * f) * sz, (j - py * f) * sz, sz, sz, dx, dy, ts + 0.5, ts + 0.5); break; }
+      if (pim && pim.complete && !pim.failed && pim.naturalWidth) { const sz = 256 / f; g.globalAlpha = alpha; g.drawImage(pim, (xi - px * f) * sz, (j - py * f) * sz, sz, sz, dx, dy, ts + 0.5, ts + 0.5); g.globalAlpha = 1; break; }
     }
   }
 }
@@ -64,7 +71,7 @@ export class MapPanel {
     this.el.querySelector('.back').onclick = () => this.renderSide();
   }
   render() {
-    this.el.innerHTML = `<div class="map-wrap"><canvas></canvas><div class="map-tools"><button data-z="1" aria-label="Zoom in">+</button><button data-z="-1" aria-label="Zoom out">−</button><button class="follow on">Follow</button><span class="map-bases" role="radiogroup" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button role="radio" data-base="${k}" aria-checked="${(this.S.map.mapBase || 'dark') === k}">${b.name}</button>`).join('')}</span></div><div class="map-credit">Base map © Esri</div></div><aside class="fp-side"></aside><button class="close" aria-label="Close map">×</button>`;
+    this.el.innerHTML = `<div class="map-wrap"><canvas></canvas><div class="map-tools"><button data-z="1" aria-label="Zoom in">+</button><button data-z="-1" aria-label="Zoom out">−</button><button class="follow on">Follow</button><span class="map-bases" role="radiogroup" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button role="radio" data-base="${k}" aria-checked="${(this.S.map.mapBase || 'dark') === k}">${b.name}</button>`).join('')}</span></div><div class="map-credit">Natural Earth · base map © Esri</div></div><aside class="fp-side"></aside><button class="close" aria-label="Close map">×</button>`;
     this.canvas = this.el.querySelector('canvas');
     this.el.querySelector('.close').onclick = () => this.toggle(false);
     this.el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { this.zoom = Math.max(1.5, Math.min(15, this.zoom + +b.dataset.z)); });
@@ -164,7 +171,8 @@ export class MapPanel {
     const cyan = light ? '#0a7a9a' : '#36c5e0', violet = light ? '#6b44a8' : '#a07ad8', magenta = '#e05ae0', amber = light ? '#b86a00' : '#f2a33a';
     const s = Math.pow(2, this.zoom), [cx, cy] = this.centerPx();
     const P = (lat, lon) => [(mx(lon) - cx) * s + W / 2, (my(lat) - cy) * s + H / 2];
-    g.fillStyle = base.bg; g.fillRect(0, 0, W, H);
+    // shipped vector world underneath, so there is never a blank map while tiles download
+    drawWorldBase(g, this.zoom, cx, cy, W, H, dpr);
     // ---- raster tiles, with lower-zoom parents filling in until the right zoom arrives
     const drawLayer = (layer, maxZ) => drawTiles(g, layer, maxZ, this.zoom, cx, cy, W, H);
     drawLayer(base.base, base.max);

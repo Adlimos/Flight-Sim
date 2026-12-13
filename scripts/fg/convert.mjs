@@ -192,12 +192,13 @@ if (liveryFile) {
     }
   })(tree, '');
 }
-for (const [k, v] of [...liveryProps, ...setValues]) if (!(k in defaults)) defaults[k] = v !== '' && !isNaN(+v) ? +v : v;
+// (start-up values of properties the sim drives, such as engine N1, are not frozen in)
+for (const [k, v] of [...liveryProps, ...setValues]) if (!(k in defaults) && !isDynamic(k, overrides)) defaults[k] = v !== '' && !isNaN(+v) ? +v : v;
 const unalias = p => { for (let i = 0; i < 4 && aliasMap.has(normProp(p)); i++) p = aliasMap.get(normProp(p)); return p; };
 function propRef(el, params) {
   // <property>name</property> or <property alias="../../params/x"/>
   if (!el) return null;
-  if (el.attrs.alias) { const k = el.attrs.alias.replace(/^(\.\.\/)+params\//, ''); return params[k] != null ? unalias(params[k]) : null; }
+  if (el.attrs.alias) { const k = el.attrs.alias.replace(/^(?:\/|(?:\.\.\/)+)?params\//, ''); return params[k] != null ? unalias(params[k]) : null; }
   return el.text.trim() ? unalias(el.text.trim()) : null;
 }
 function exprJSON(el, params) {
@@ -250,11 +251,20 @@ function valueJSON(el, params, unit) {
   return v;
 }
 // lookups by object name inside an animation's scope (the XML's subtree)
+const aliases = new Map(); // animation <name> -> [{ scope, members }]
 function findNodes(scope, name) {
   const out = [];
   for (const n of scope.walk()) if (n.name === name) out.push(n);
+  // a named animation group defined in this subtree (see installAnimations)
+  for (const g of aliases.get(name) || []) {
+    let inside = false;
+    for (let p = g.scope; p; p = p.parent) if (p === scope) { inside = true; break; }
+    if (inside) for (const m of g.members) { out.push(m); viaGroup.set(m, Math.max(viaGroup.get(m) ?? -1, g.index)); }
+  }
   return out;
 }
+// per findNodes() call: members reached through a group -> that group's index (later groups wrap earlier ones)
+let viaGroup = new Map();
 const getStatic = p => { const k = normProp(p); if (k in defaults) return defaults[k]; return 0; };
 const dynamicProps = new Map(), staticProps = new Map();
 function classify(props) {
@@ -268,13 +278,27 @@ function classify(props) {
   return dyn;
 }
 
+let groupsMade = 0;
 function installAnimations() {
   const types = new Map();
   animsAll.forEach((A, order) => {
     const el = A.el, type = txt(el, 'type', '');
     types.set(type, (types.get(type) || 0) + 1);
     const names = kids(el, 'object-name').map(o => o.text.trim()).filter(Boolean);
-    const targets = names.length ? [...new Set(names.flatMap(n => findNodes(A.scope, n)))] : [A.scope];
+    viaGroup = new Map();
+    let targets = names.length ? [...new Set(names.flatMap(n => findNodes(A.scope, n)))] : [A.scope];
+    const grpOf = new Map(viaGroup);
+    // <name> on an animation names the set of objects it moves; later animations can target that name
+    // (gear legs, propeller assemblies, ...) and then apply to every member. An object can be in several
+    // such sets (an ATR blade is in "6-blade prop", "Slow fan" and "Fan"), so nothing is re-parented: the
+    // animation is attached to each member, where document order keeps earlier animations outermost.
+    const gname = txt(el, 'name', '').trim();
+    if (gname && names.length && targets.length) {
+      const isAnc = (a, b) => { for (let p = b.parent; p; p = p.parent) if (p === a) return true; return false; };
+      const members = targets.filter(m => !targets.some(o => o !== m && isAnc(o, m)));
+      (aliases.get(gname) || aliases.set(gname, []).get(gname)).push({ scope: A.scope, members, index: groupsMade++ });
+    }
+    if (!type) return;
     if (!targets.length) return;
     const F = A.frame;
     const center = () => { const c = kid(el, 'center'); return xform(F, [num(c, 'x-m', 0), num(c, 'y-m', 0), num(c, 'z-m', 0)]); };
@@ -357,7 +381,7 @@ function installAnimations() {
       rec = { type: 'const', m };
     }
     rec.order = order; rec.label = names.slice(0, 3).join(',');
-    for (const t of targets) t.anims.push(rec);
+    for (const t of targets) { t.anims.push(rec); if (grpOf.has(t)) (t.animGrp ||= new Map()).set(rec, grpOf.get(t)); }
   });
   return types;
 }
@@ -412,7 +436,11 @@ const leaves = [];
 const dropped = new Map();
 (function visit(n, stack, drop) {
   if (!drop && (n.drop || n.hide || objExcluded(n.name))) { drop = true; let t = 0; for (const k of n.walk()) t += k.mesh ? k.mesh.surfs.length : 0; if (t) dropped.set(n.name + (n.drop ? '' : n.hide ? ' (axis)' : ' (name)'), t); }
-  const st = stack.concat(n.anims);
+  // a node's own animations: those reaching it through a named group wrap its direct ones (the group is a
+  // parent node in FlightGear), later groups wrapping earlier ones; otherwise earlier = outer
+  const g = n.animGrp;
+  const own = g ? n.anims.map((r, i) => [r, i]).sort((a, b) => (g.get(b[0]) ?? -1) - (g.get(a[0]) ?? -1) || a[1] - b[1]).map(x => x[0]) : n.anims;
+  const st = stack.concat(own);
   if (n.mesh && !drop) leaves.push({ n, stack: st });
   for (const k of n.kids) visit(k, st, drop);
 })(scene, [], false);
@@ -481,9 +509,9 @@ const restLowWith = (gi, scale) => {
 for (const g of gearPts) {
   if (mainsFG.includes(g) || !legOf(g.gi)) continue;
   const ground = -legOf(g.gi).z;
-  let lo = 0, hi = 4;
+  let lo = 0, hi = 8;
   const f = k => restLowWith(g.gi, k) - ground;
-  if (Math.sign(f(lo)) === Math.sign(f(hi))) { if (args.includes("--report")) console.log(`  gear ${g.gi}: rest offset ${f(0).toFixed(3)} at no compression, ${f(1).toFixed(3)} at ours, ${f(4).toFixed(3)} at 4x`); continue; }
+  if (Math.sign(f(lo)) === Math.sign(f(hi))) { if (args.includes("--report")) console.log(`  gear ${g.gi}: rest offset ${f(0).toFixed(3)} at no compression, ${f(1).toFixed(3)} at ours, ${f(8).toFixed(3)} at 8x`); continue; }
   for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (Math.sign(f(m)) === Math.sign(f(lo))) lo = m; else hi = m; }
   compScale[g.gi] = +((lo + hi) / 2).toFixed(3);
   restLow.set(g.gi, restLowWith(g.gi, compScale[g.gi]) - off[2]);
