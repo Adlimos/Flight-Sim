@@ -295,6 +295,8 @@ export class FlightModel {
         if (!this.bellyWarned) { this.bellyWarned = true; this.crash('Gear-up landing'); return; }
       } else if (kind === 'prop' && speedH < 2) {
         // nose-over at rest is fine-ish
+      } else if ((kind === 'engine' || kind === 'wing') && speedH < 3 && vw[2] < 1 && -hw < 0.6) {
+        // a scrape while (nearly) stopped, e.g. settling on uneven ground: hold it up, no crash
       } else {
         this.crash(kind === 'wing' ? 'Wingtip struck the ground' : kind === 'engine' ? 'Engine pod struck the ground' : kind === 'prop' ? 'Propeller strike' : kind === 'tail' ? 'Severe tail strike' : 'Impact with terrain');
         return;

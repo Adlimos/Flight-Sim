@@ -39,6 +39,13 @@ button { cursor: pointer; }
 #loading p { margin: 0; font-family: var(--cond); font-size: 1.4rem; letter-spacing: .02em; }
 .spinner { width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--edge); border-top-color: var(--magenta); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* hangar: shown over the preview while the chosen aircraft's model loads */
+#acload { position: fixed; top: 0; bottom: 0; left: 880px; right: 0; z-index: 30; display: grid; place-content: center; justify-items: center; gap: 12px; pointer-events: none; }
+#acload[hidden] { display: none; }
+#acload .spinner { width: 38px; height: 38px; }
+#acload p { margin: 0; padding: 4px 10px; border-radius: 4px; background: rgba(14, 21, 28, .7); font-family: var(--cond); font-size: 1.1rem; letter-spacing: .02em; }
+@media (max-width: 1180px) { #acload { left: 50%; } }
+@media (max-width: 900px) { #acload { left: 0; top: auto; bottom: 30%; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 4s; } }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 
@@ -55,10 +62,10 @@ button { cursor: pointer; }
 .brand h1 { margin: 0; font-family: var(--cond); font-weight: 700; font-size: 2.1rem; line-height: 1; letter-spacing: .01em; }
 .brand p { margin: 3px 0 0; color: var(--ink-2); font-size: .9rem; }
 
-.strips { grid-area: strips; display: flex; flex-direction: column; gap: 8px; padding: 8px 0 8px 28px; overflow-y: auto; position: relative; }
+.strips { grid-area: strips; display: flex; flex-direction: column; gap: 8px; padding: 8px 0 8px 28px; overflow-x: hidden; overflow-y: auto; position: relative; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 .strip {
   position: relative; display: grid; grid-template-columns: 1fr auto; grid-template-areas: "label side" "main side" "sub sub";
-  text-align: left; border: 0; padding: 9px 14px 10px 22px; margin-right: 18px; background: var(--strip); color: var(--strip-ink);
+  text-align: left; border: 0; padding: 9px 14px 10px 22px; margin-right: 28px; background: var(--strip); color: var(--strip-ink);
   border-radius: 2px 6px 6px 2px; box-shadow: 0 1px 0 rgba(0,0,0,.35); transition: transform .15s ease, margin .15s ease;
 }
 .strip::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 10px; background: var(--other); border-radius: 2px 0 0 2px; }
@@ -70,7 +77,9 @@ button { cursor: pointer; }
 .strip .s-sub { grid-area: sub; font-size: .82rem; color: var(--strip-dim); margin-top: 2px; }
 .strip .s-side { grid-area: side; align-self: start; margin-left: 10px; padding: 2px 6px; border: 1.5px solid var(--strip-ink); font-family: var(--cond); font-weight: 700; font-size: .95rem; }
 .strip:hover { transform: translateX(4px); }
-.strip.sel { margin-right: 0; transform: translateX(10px); background: #f3f6ef; }
+/* the selected strip slides right by giving up margin, not by a transform, so nothing spills past the column */
+.strip.sel { margin-left: 10px; margin-right: 18px; background: #f3f6ef; }
+.strip.sel:hover { transform: none; }
 .strip.sel::after { content: ""; position: absolute; right: -18px; top: 50%; width: 18px; height: 3px; background: var(--magenta); }
 
 .fly { grid-area: fly; padding: 14px 28px 28px; display: flex; flex-direction: column; gap: 8px; }
@@ -170,8 +179,10 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 
 @media (max-width: 900px) {
   .menu { grid-template-columns: 1fr; grid-template-rows: auto auto 1fr auto; grid-template-areas: "brand" "strips" "pane" "fly"; background: rgba(20, 29, 37, .93); }
-  .strips { flex-direction: row; overflow-x: auto; padding: 0 16px 8px; }
-  .strip { min-width: 220px; }
+  .strips { flex-direction: row; overflow-x: auto; overflow-y: hidden; padding: 4px 16px 8px; scrollbar-width: none; }
+  .strips::-webkit-scrollbar { display: none; }
+  .strip, .strip.sel { min-width: 220px; margin: 0; }
+  .strip:hover { transform: none; }
   .strip.sel { transform: translateY(-4px); }
   .strip.sel::after { display: none; }
   .pane { margin: 0 12px; }
@@ -581,3 +592,22 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .ck-flow button.link { background: none; border: 0; padding: 0 2px; color: var(--cyan); text-decoration: underline; text-underline-offset: 3px; font-size: .84rem; }
 @media (max-width: 900px) { .ck-hint { display: none; } }
 @media (prefers-reduced-motion: reduce) { .board * { transition: none !important; } }
+
+/* ------------------------------------------------------------------ world map (menu) */
+.apt-actions { display: flex; gap: 18px; flex-wrap: wrap; align-items: baseline; }
+.worldmap { position: absolute; top: 28px; bottom: 28px; left: 904px; right: 24px; z-index: 5; background: #1b2228; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.45); }
+.worldmap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+.worldmap .wm-head { position: absolute; left: 12px; top: 10px; right: 52px; pointer-events: none; display: flex; flex-direction: column; gap: 2px; text-shadow: 0 1px 3px rgba(0,0,0,.9); }
+.worldmap .wm-head b { font-family: var(--cond); font-size: 1.25rem; font-weight: 600; }
+.worldmap .wm-head span { font-size: .8rem; color: var(--ink-2); }
+.worldmap .wm-tools { position: absolute; left: 12px; bottom: 26px; display: flex; gap: 4px; }
+.worldmap .wm-tools button { min-width: 34px; height: 34px; padding: 0 10px; background: var(--panel); border: 1px solid var(--edge); border-radius: 4px; font-family: var(--cond); font-weight: 600; font-size: 1.05rem; }
+.worldmap .wm-tip { position: absolute; z-index: 2; width: 240px; pointer-events: none; padding: 7px 10px; background: rgba(20, 29, 37, .95); border: 1px solid var(--edge); border-left: 3px solid var(--cyan); border-radius: 4px; display: grid; gap: 1px; font-size: .85rem; }
+.worldmap .wm-tip[hidden] { display: none; }
+.worldmap .wm-tip b { font-family: var(--cond); font-size: 1.05rem; }
+.worldmap .wm-tip i { font-style: normal; color: var(--ink-3); font-family: var(--cond); }
+.worldmap .wm-tip small { color: var(--ink-2); }
+.worldmap > .close { position: absolute; right: 8px; top: 6px; width: 34px; height: 34px; background: rgba(20, 29, 37, .8); border: 1px solid var(--edge); border-radius: 4px; font-size: 1.4rem; line-height: 1; color: var(--ink-2); }
+.worldmap > .close:hover { color: var(--ink); }
+@media (max-width: 1400px) { .worldmap { left: 372px; } }
+@media (max-width: 900px) { .worldmap { position: fixed; inset: 8px; z-index: 40; } }

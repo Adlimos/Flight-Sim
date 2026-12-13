@@ -86,28 +86,37 @@ export class Weather {
 }
 
 // ------------------------------------------------------------------ visuals
+// Distance fog. The sky test reads the raw depth buffer: the cleared value is exactly 1.0 there, whereas
+// czm_readDepth() pushes it through exp2/log2 and lands a hair either side of 1.0 depending on the frame's
+// near/far planes, which made the whole sky flash between clear and fogged. Distance comes from
+// czm_windowToEyeCoordinates, which understands the logarithmic depth buffer.
 const FOG_GLSL = `
 uniform sampler2D colorTexture;
 uniform sampler2D depthTexture;
 uniform float visibility;
 uniform float skyFog;
+uniform float horizonFog;
+uniform float amount;
 uniform vec3 fogColor;
-uniform float camAlt;
+uniform vec3 upEC;
 uniform float cloudFog;
 in vec2 v_textureCoordinates;
 void main() {
   vec4 color = texture(colorTexture, v_textureCoordinates);
-  float depth = czm_readDepth(depthTexture, v_textureCoordinates);
+  float raw = texture(depthTexture, v_textureCoordinates).r;
   float f;
-  if (depth >= 1.0) {
-    f = skyFog;
-  } else {
+  if (raw >= 1.0) {
+    // sky: haze thickens towards the horizon so it meets the fogged ground without a seam
     vec2 xy = 2.0 * v_textureCoordinates - vec2(1.0);
-    vec4 posEC = czm_inverseProjection * vec4(xy, depth, 1.0);
+    vec4 p = czm_inverseProjection * vec4(xy, 0.0, 1.0);
+    float s = dot(normalize(p.xyz / p.w), upEC);
+    f = mix(max(horizonFog, skyFog), skyFog, smoothstep(-0.03, 0.14, s));
+  } else {
+    vec4 posEC = czm_windowToEyeCoordinates(gl_FragCoord.xy, raw);
     float d = length(posEC.xyz / posEC.w);
     f = 1.0 - exp(-3.0 * d / visibility);
   }
-  f = max(f, cloudFog);
+  f = max(f * amount, cloudFog);
   out_FragColor = vec4(mix(color.rgb, fogColor, clamp(f, 0.0, 1.0)), color.a);
 }`;
 
@@ -148,7 +157,7 @@ export class WeatherVisuals {
   constructor(viewer, weather) {
     this.viewer = viewer; this.w = weather; this.scene = viewer.scene;
     const stages = this.scene.postProcessStages;
-    this.fogU = { visibility: 60000, skyFog: 0, fogColor: new Cesium.Cartesian3(0.7, 0.74, 0.78), camAlt: 0, cloudFog: 0 };
+    this.fogU = { visibility: 60000, skyFog: 0, horizonFog: 0, amount: 1, fogColor: new Cesium.Cartesian3(0.7, 0.74, 0.78), upEC: new Cesium.Cartesian3(0, 1, 0), cloudFog: 0 };
     this.fog = stages.add(new Cesium.PostProcessStage({ fragmentShader: FOG_GLSL, uniforms: this.fogU }));
     this.preU = { time: 0, amount: 0, snow: 0, drift: new Cesium.Cartesian2(0, 0) };
     this.precip = stages.add(new Cesium.PostProcessStage({ fragmentShader: PRECIP_GLSL, uniforms: this.preU }));
@@ -177,13 +186,28 @@ export class WeatherVisuals {
     // below an overcast layer, the sky is the cloud base
     const ovcBelow = c.clouds.some(l => (l.cover === 'ovc' || l.cover === 'bkn') && l.baseFt > altFt);
     const ovcAbove = c.clouds.some(l => l.cover === 'ovc' && l.topsFt < altFt);
-    this.fogU.visibility = Math.max(vis, 50);
-    this.fogU.skyFog = ovcBelow ? 0.92 : clamp(1 - vis / 40000, 0, 0.95);
-    const inC = this.w.inCloud(altFt);
-    this.fogU.cloudFog = inC >= 0.99 ? 0.97 : inC * 0.0;
-    this.fog.enabled = vis < 80000 || ovcBelow || inC > 0;
+    // targets, eased towards below so crossing a layer boundary or the haze top never snaps the picture
+    const tg = { visibility: Math.max(vis, 50), skyFog: ovcBelow ? 0.92 : clamp(1 - vis / 40000, 0, 0.95) };
+    // inside a solid layer: white-out, faded in over the outer 150 ft of the layer
+    let inC = 0;
+    for (const l of c.clouds) if ((COVER[l.cover] || 0) >= 0.99) inC = Math.max(inC, clamp(Math.min(altFt - l.baseFt, l.topsFt - altFt) / 150, 0, 1));
+    tg.cloudFog = inC * 0.97;
+    // fair weather: fade the haze out between 60 and 110 km visibility rather than switching it off
+    tg.amount = ovcBelow || ovcAbove ? 1 : clamp((110000 - vis) / 50000, 0, 1);
+    if (ovcAbove) tg.visibility = 1200;
+    // the sky right at the horizon carries the haze of the ground at the horizon distance
+    const hAgl = Math.max(2, camAltM - groundM), Rn = 6371000;
+    const dh = Math.max(20000, Math.sqrt(2 * Rn * hAgl + hAgl * hAgl));
+    tg.horizonFog = ovcAbove ? 0 : 0.85 * (1 - Math.exp(-3 * dh / tg.visibility));
+    const k = this.fogInit ? 1 - Math.exp(-Math.min(dt, 0.25) / 0.4) : 1;
+    this.fogInit = true;
+    for (const n in tg) this.fogU[n] += (tg[n] - this.fogU[n]) * k;
+    const cam = this.scene.camera;
+    const up = Cesium.Ellipsoid.WGS84.geodeticSurfaceNormal(cam.positionWC, new Cesium.Cartesian3());
+    this.fogU.upEC = Cesium.Matrix4.multiplyByPointAsVector(cam.viewMatrix, up, this.fogU.upEC);
+    this.fog.enabled = this.fogU.amount > 0.002 || this.fogU.cloudFog > 0.002;
     // a cloud deck under us: tint the ground like a cloud top
-    if (ovcAbove) { this.fogU.visibility = 1200; this.fogU.fogColor = new Cesium.Cartesian3(0.92 * b, 0.93 * b, 0.95 * b); }
+    if (ovcAbove) this.fogU.fogColor = new Cesium.Cartesian3(0.92 * b, 0.93 * b, 0.95 * b);
     // precipitation (only visible below the cloud base)
     const precipOn = c.precip !== 'none' && c.clouds.some(l => l.baseFt > altFt) && !ovcAbove;
     this.preU.time += dt;

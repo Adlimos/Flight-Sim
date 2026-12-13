@@ -7,6 +7,7 @@ import { BINDINGS } from './input.js';
 import { DEG, FT, NM, distance } from '../sim/math.js';
 const STAND_KIND = { B: 'light aircraft', C: 'narrow-body', E: 'wide-body', F: 'A380 size' };
 import { suggestCruise } from './route.js';
+import { WorldMap } from './worldMap.js';
 import { customModelInfo, importCustomModel, removeCustomModel, shippedModelInfo, useShippedModel } from '../models/customModels.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -22,11 +23,12 @@ export class Menu {
     this.render();
   }
   show(inFlight = false) { this.inFlight = inFlight; this.el.style.display = ''; this.render(); }
-  hide() { this.el.style.display = 'none'; }
+  hide() { this.world?.close(); this.el.style.display = 'none'; }
   get visible() { return this.el.style.display !== 'none'; }
   changed(what) { this.onSave(); this.onChange?.(what); this.renderStrips(); }
 
   render() {
+    this.world?.close();
     const resume = this.inFlight ? '<button class="resume" data-act="resume">Resume flight</button>' : '';
     this.el.innerHTML = `
       <header class="brand"><div class="mark" aria-hidden="true"><svg viewBox="0 0 40 40"><path d="M4 30 L36 10" /><circle cx="36" cy="10" r="3"/><circle cx="4" cy="30" r="3"/></svg></div><div><h1>Waypoint</h1><p>Fly anywhere on a real-world globe</p></div></header>
@@ -55,7 +57,12 @@ export class Menu {
       strip('weather', 'k-wx', 'Weather and time', esc(w.name || 'Custom'), `${fmtWind(w)} · vis ${w.visKm >= 10 ? '10+' : w.visKm} km · ${this.timeLabel()}`) +
       strip('mode', 'k-mode', 'Mode', adv ? 'Advanced' : 'Simple', adv ? (f.coldDark ? 'Cold and dark cockpit' : 'Systems running') : ac.advanced ? 'Keyboard flying, engines running' : 'Advanced cockpit is A320 only') +
       strip('settings', 'k-set', 'Settings', 'Map, controls, models', `${IMAGERY[S.map.imagery]?.name || ''}`);
-    this.el.querySelectorAll('.strip').forEach(b => b.onclick = () => { this.tab = b.dataset.tab; this.renderStrips(); this.renderPane(); });
+    this.el.querySelectorAll('.strip').forEach(b => b.onclick = () => {
+      this.tab = b.dataset.tab;
+      // the world map stays open between departure and destination, and follows the tab
+      if (this.world) { if (this.tab === 'departure' || this.tab === 'destination') this.world.setField(this.tab === 'departure' ? 'airport' : 'dest'); else this.world.close(); }
+      this.renderStrips(); this.renderPane();
+    });
   }
   timeLabel() { const t = this.S.time; return `${String(Math.floor(t.hour)).padStart(2, '0')}:${String(Math.round((t.hour % 1) * 60)).padStart(2, '0')} local`; }
 
@@ -88,7 +95,7 @@ export class Menu {
     const f = this.S.flight, isDest = field === 'dest';
     p.innerHTML = `<h2>${isDest ? 'Where to?' : 'Where are you flying from?'}</h2>
       <label class="search"><span class="sr">Search airports</span><input type="search" placeholder="Search by ICAO, IATA, name or city" value=""></label>
-      ${isDest ? '<button class="link clear-dest">Fly without a flight plan</button>' : ''}
+      <div class="apt-actions"><button class="link wm-open" aria-pressed="${!!this.world}">${this.world ? 'Hide the world map' : 'Choose on the world map'}</button>${isDest ? '<button class="link clear-dest">Fly without a flight plan</button>' : ''}</div>
       <ul class="apt-list" role="listbox"></ul><div class="apt-detail"></div>`;
     const input = p.querySelector('input'), list = p.querySelector('.apt-list');
     const show = () => {
@@ -104,6 +111,21 @@ export class Menu {
       });
     };
     input.oninput = show; show();
+    p.querySelector('.wm-open').onclick = () => {
+      if (this.world) { this.world.close(); return; }
+      this.world = new WorldMap(this.el, {
+        db: this.db, S: this.S, field,
+        onPick: id => {
+          const fl = this.world.field;
+          this.S.flight[fl] = id;
+          if (fl === 'airport') { this.S.flight.stand = 0; this.S.flight.runway = ''; } else this.S.flight.cruiseAlt = 0;
+          this.changed(fl);
+          if (this.tab === 'departure' || this.tab === 'destination') this.renderPane();
+        },
+        onClose: () => { this.world = null; const b = this.el.querySelector('.wm-open'); if (b) { b.textContent = 'Choose on the world map'; b.setAttribute('aria-pressed', 'false'); } },
+      });
+      const b = p.querySelector('.wm-open'); b.textContent = 'Hide the world map'; b.setAttribute('aria-pressed', 'true');
+    };
     if (isDest) p.querySelector('.clear-dest').onclick = () => { f.dest = ''; this.changed('dest'); this.renderPane(); };
     this.airportDetail(p.querySelector('.apt-detail'), field);
     setTimeout(() => input.focus(), 0);

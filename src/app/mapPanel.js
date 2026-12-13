@@ -24,8 +24,26 @@ function tileImg(layer, z, x, y) {
   return im;
 }
 const peekTile = (layer, z, x, y) => tiles.get(`${layer}/${z}/${y}/${x}`);
-const mx = lon => (lon / Math.PI + 1) / 2 * 256, my = lat => (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * 256;
-const unx = x => (x / 256 * 2 - 1) * Math.PI, uny = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 256)));
+// raster tiles for a view centred on pixel (cx, cy) of the zoom-0 world, with lower-zoom parents filling in
+export function drawTiles(g, layer, maxZ, zoom, cx, cy, W, H) {
+  const s = Math.pow(2, zoom);
+  const tz = Math.max(1, Math.min(maxZ, Math.round(zoom))), k = Math.pow(2, tz), ts = 256 * s / k, n = 1 << tz;
+  const x0 = Math.floor(cx * k / 256 - W / 2 / ts), y0 = Math.floor(cy * k / 256 - H / 2 / ts);
+  for (let i = x0; i <= x0 + Math.ceil(W / ts) + 1; i++) for (let j = y0; j <= y0 + Math.ceil(H / ts) + 1; j++) {
+    if (j < 0 || j >= n) continue;
+    const xi = ((i % n) + n) % n, dx = (i * 256 / k - cx) * s + W / 2, dy = (j * 256 / k - cy) * s + H / 2;
+    const im = tileImg(layer, tz, xi, j);
+    if (im.complete && !im.failed && im.naturalWidth) { g.drawImage(im, dx, dy, ts + 0.5, ts + 0.5); continue; }
+    for (let up = 1; up <= 4 && tz - up >= 0; up++) {
+      const pz = tz - up, f = 1 << up, px = Math.floor(xi / f), py = Math.floor(j / f), pim = peekTile(layer, pz, px, py);
+      if (pim && pim.complete && !pim.failed && pim.naturalWidth) { const sz = 256 / f; g.drawImage(pim, (xi - px * f) * sz, (j - py * f) * sz, sz, sz, dx, dy, ts + 0.5, ts + 0.5); break; }
+    }
+  }
+}
+export const mx = lon => (lon / Math.PI + 1) / 2 * 256;
+export const my = lat => (1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * 256;
+export const unx = x => (x / 256 * 2 - 1) * Math.PI;
+export const uny = y => Math.atan(Math.sinh(Math.PI * (1 - 2 * y / 256)));
 export const keyLabel = k => k.replace('Key', '').replace('Digit', '').replace('Arrow', '').replace('Numpad', 'Num ').replace('Equal', '=').replace('Minus', '−').replace('Slash', '/').replace('Period', '.').replace('Bracket', '').replace('Escape', 'Esc');
 
 export class MapPanel {
@@ -49,7 +67,7 @@ export class MapPanel {
     this.el.innerHTML = `<div class="map-wrap"><canvas></canvas><div class="map-tools"><button data-z="1" aria-label="Zoom in">+</button><button data-z="-1" aria-label="Zoom out">−</button><button class="follow on">Follow</button><span class="map-bases" role="radiogroup" aria-label="Base map">${Object.entries(BASES).map(([k, b]) => `<button role="radio" data-base="${k}" aria-checked="${(this.S.map.mapBase || 'dark') === k}">${b.name}</button>`).join('')}</span></div><div class="map-credit">Base map © Esri</div></div><aside class="fp-side"></aside><button class="close" aria-label="Close map">×</button>`;
     this.canvas = this.el.querySelector('canvas');
     this.el.querySelector('.close').onclick = () => this.toggle(false);
-    this.el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { this.zoom = Math.max(3, Math.min(15, this.zoom + +b.dataset.z)); });
+    this.el.querySelectorAll('[data-z]').forEach(b => b.onclick = () => { this.zoom = Math.max(1.5, Math.min(15, this.zoom + +b.dataset.z)); });
     this.el.querySelectorAll('[data-base]').forEach(b => b.onclick = () => { this.S.map.mapBase = b.dataset.base; this.el.querySelectorAll('[data-base]').forEach(x => x.setAttribute('aria-checked', x === b)); });
     const fb = this.el.querySelector('.follow');
     fb.onclick = () => { this.follow = true; fb.classList.add('on'); };
@@ -62,7 +80,7 @@ export class MapPanel {
       this.center = [uny(drag.c[1] - (e.clientY - drag.y) / s), unx(drag.c[0] - (e.clientX - drag.x) / s)];
     });
     this.canvas.addEventListener('pointerup', () => { drag = null; });
-    this.canvas.addEventListener('wheel', e => { e.preventDefault(); this.zoom = Math.max(3, Math.min(15, this.zoom - Math.sign(e.deltaY) * 0.5)); }, { passive: false });
+    this.canvas.addEventListener('wheel', e => { e.preventDefault(); this.zoom = Math.max(1.5, Math.min(15, this.zoom - Math.sign(e.deltaY) * 0.5)); }, { passive: false });
     this.renderSide();
   }
   centerPx() { const c = this.follow || !this.center ? [this.sim.fm.lat, this.sim.fm.lon] : this.center; return [mx(c[1]), my(c[0])]; }
@@ -148,20 +166,7 @@ export class MapPanel {
     const P = (lat, lon) => [(mx(lon) - cx) * s + W / 2, (my(lat) - cy) * s + H / 2];
     g.fillStyle = base.bg; g.fillRect(0, 0, W, H);
     // ---- raster tiles, with lower-zoom parents filling in until the right zoom arrives
-    const drawLayer = (layer, maxZ) => {
-      const tz = Math.max(1, Math.min(maxZ, Math.round(this.zoom))), k = Math.pow(2, tz), ts = 256 * s / k, n = 1 << tz;
-      const x0 = Math.floor(cx * k / 256 - W / 2 / ts), y0 = Math.floor(cy * k / 256 - H / 2 / ts);
-      for (let i = x0; i <= x0 + Math.ceil(W / ts) + 1; i++) for (let j = y0; j <= y0 + Math.ceil(H / ts) + 1; j++) {
-        if (j < 0 || j >= n) continue;
-        const xi = ((i % n) + n) % n, dx = (i * 256 / k - cx) * s + W / 2, dy = (j * 256 / k - cy) * s + H / 2;
-        const im = tileImg(layer, tz, xi, j);
-        if (im.complete && !im.failed && im.naturalWidth) { g.drawImage(im, dx, dy, ts + 0.5, ts + 0.5); continue; }
-        for (let up = 1; up <= 4 && tz - up >= 0; up++) {
-          const pz = tz - up, f = 1 << up, px = Math.floor(xi / f), py = Math.floor(j / f), pim = peekTile(layer, pz, px, py);
-          if (pim && pim.complete && !pim.failed && pim.naturalWidth) { const sz = 256 / f; g.drawImage(pim, (xi - px * f) * sz, (j - py * f) * sz, sz, sz, dx, dy, ts + 0.5, ts + 0.5); break; }
-        }
-      }
-    };
+    const drawLayer = (layer, maxZ) => drawTiles(g, layer, maxZ, this.zoom, cx, cy, W, H);
     drawLayer(base.base, base.max);
     if (base === BASES.sat) { g.fillStyle = 'rgba(8,14,20,.28)'; g.fillRect(0, 0, W, H); }
     if (base.labels) drawLayer(base.labels, 16);
@@ -204,7 +209,8 @@ export class MapPanel {
       if (this.zoom >= 8) label(this.zoom >= 10 && item.freq ? `${item.ident} ${(+item.freq / (vor ? 1000 : 1)).toFixed(vor ? 2 : 0)}` : item.ident, x, y, g.strokeStyle, '500 11px "Barlow Condensed", sans-serif');
     }
     // ---- airports: chart-style symbols, runways to scale when zoomed in
-    const apts = this.db.near(cLat, cLon, Math.min(radius, 500000)).slice(0, 500);
+    // zoomed out to a continent or the world: just the large airports, everywhere
+    const apts = this.zoom < 6.5 ? (this.db._large ||= this.db.airports.filter(a => a.type === 0)).map(item => ({ item })) : this.db.near(cLat, cLon, Math.min(radius, 500000)).slice(0, 500);
     for (const { item } of apts) {
       if (item.type === 2 && this.zoom < 9) continue;
       if (item.type === 1 && this.zoom < 6.5) continue;

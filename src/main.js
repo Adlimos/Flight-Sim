@@ -5,7 +5,7 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import './styles.css';
 import * as Cesium from 'cesium';
-import { createViewer, applyMapSettings, makeHeightSampler, terrariumHeightAsync } from './world/globe.js';
+import { createViewer, applyMapSettings, makeHeightSampler, terrariumHeightAsync, providerHeightAsync } from './world/globe.js';
 import { AircraftVisual } from './world/aircraftVisual.js';
 import { AirportDB } from './world/airportDB.js';
 import { AirportRenderer } from './world/airportRender.js';
@@ -84,21 +84,22 @@ function groundAt(lat, lon) {
   }
   const h0 = terrainH(lat, lon);
   if (h0 === undefined) return lastGround;
-  const d = 15, la = lat + d / 6371000, lo = lon + d / (6371000 * Math.cos(lat));
-  const hN = terrainH(la, lon) ?? h0, hE = terrainH(lat, lo) ?? h0;
   const surf = airports.surfaceAt(lat, lon);
+  // the ground is a plane through the aircraft; its slope comes from samples either side. Pavement is
+  // nearly flat (runways stay under ~2%), while the elevation data next to a runway edge or a sea wall
+  // can step by metres, which tilted the plane enough to put an engine or wingtip underground.
+  const paved = surf && surf !== 'grass';
+  const d = paved ? 30 : 15, la = d / 6371000, lo = d / (6371000 * Math.cos(lat)), gMax = paved ? 0.02 : 0.15;
+  const hN = terrainH(lat + la, lon), hS = terrainH(lat - la, lon), hE = terrainH(lat, lon + lo), hW = terrainH(lat, lon - lo);
+  const gN = hN !== undefined && hS !== undefined ? (hN - hS) / (2 * d) : 0, gE = hE !== undefined && hW !== undefined ? (hE - hW) / (2 * d) : 0;
   const geo = sim ? sim.geoid : 0;
-  lastGround = { h: h0 - geo, gN: clamp((hN - h0) / d, -0.15, 0.15), gE: clamp((hE - h0) / d, -0.15, 0.15), mu: (surf === 'grass' ? 0.6 : 1) * weather.mu, grass: surf === 'grass' };
+  lastGround = { h: h0 - geo, gN: clamp(gN, -gMax, gMax), gE: clamp(gE, -gMax, gMax), mu: (surf === 'grass' ? 0.6 : 1) * weather.mu, grass: surf === 'grass' };
   return lastGround;
 }
 async function sampleHeight(lat, lon) {
   if (viewer._terrainKind === 'terrarium') return terrariumHeightAsync(lat, lon);
   if (viewer._terrainKind === 'none') return 0;
-  try {
-    const [c] = await Cesium.sampleTerrain(viewer.terrainProvider, 13, [Cesium.Cartographic.fromRadians(lon, lat)]);
-    if (c.height !== undefined && isFinite(c.height)) return c.height;
-  } catch {}
-  return undefined;
+  return providerHeightAsync(viewer.terrainProvider, lat, lon);
 }
 function towerPos(lat, lon) {
   let best = null, bd = 20000;
@@ -123,7 +124,11 @@ const menu = new Menu($('#ui'), {
     if (mode === 'menu' && ['aircraft', 'airport', 'stand', 'model', 'time'].includes(what)) showPreview();
   },
   onFly: arg => { if (arg === 'resume') resume(); else startFlight(); },
-  onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); buildings.clear(); buildings.setEnabled(S.map.buildings !== false); setLoading(''); },
+  onMapSettings: async () => { setLoading('Switching map'); await applyMapSettings(viewer, S.map); airports.reloadAll(); buildings.clear(); buildings.setEnabled(S.map.buildings !== false);
+    // ion terrain is in ellipsoid heights, Terrarium in sea-level heights: re-measure the offset under a paused flight
+    const a = sim && lastSpawn && db.get(lastSpawn.aptId);
+    if (a) { const h = await sampleHeight(a.lat, a.lon); sim.geoid = h !== undefined && Math.abs(h - a.elev * FT) < 120 ? h - a.elev * FT : 0; }
+    setLoading(''); },
 });
 
 function previewSpot() {
@@ -135,6 +140,14 @@ function previewSpot() {
   return { apt, lat: r ? r.tlat : apt.lat, lon: r ? r.tlon : apt.lon, hdg: r ? r.hdg : 0 };
 }
 const modelKey = spec => (localStorage.getItem('flightsim.models') || '') + spec.id;
+// spinner over the hangar preview while a model loads; a short delay keeps cached models from flashing it
+const acload = $('#acload');
+let acloadFor = null;
+function acLoading(v, spec) {
+  acloadFor = v;
+  const t = setTimeout(() => { if (acloadFor === v && mode === 'menu') { acload.querySelector('p').textContent = `Loading ${spec.name}`; acload.hidden = false; } }, 120);
+  v.loaded.then(() => { clearTimeout(t); if (acloadFor === v) { acload.hidden = true; acloadFor = null; } });
+}
 function showPreview() {
   const spec = byId(S.flight.aircraft);
   const spot = previewSpot();
@@ -143,6 +156,7 @@ function showPreview() {
   if (!preview || preview.spec !== spec || preview.modelKey !== modelKey(spec)) {
     preview?.vis.destroy();
     preview = { spec, vis: new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low' }), modelKey: modelKey(spec) };
+    acLoading(preview.vis, spec);
   }
   preview.spot = spot; preview.t0 = performance.now(); preview.h = undefined;
   sampleHeight(spot.lat, spot.lon).then(h => { if (preview?.spot === spot) preview.h = h; });
@@ -182,7 +196,7 @@ async function startFlight() {
   const apt = db.get(S.flight.airport) || db.get('KSFO');
   airports.pin(apt.ident);
   weather = new Weather(S.weather);
-  wxVis.w = weather;
+  wxVis.w = weather; wxVis.fogInit = false;
   applyTime(apt.lon);
   const L = airports.layout(apt);
   const f = S.flight, w = S.weather;
@@ -231,6 +245,9 @@ async function startFlight() {
     if (arr) sim.ap.ils = ilsOf(arr);
   } else if (where.approach) sim.ap.ils = ilsOf(where.approach);
   vis = new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low' });
+  acload.hidden = true; acloadFor = null;
+  setLoading(`Loading ${spec.name}`);
+  await Promise.race([vis.loaded, new Promise(r => setTimeout(r, 30000))]);
   preview?.vis.destroy(); preview = null;
   rig.setMode(sim.advanced ? 'cockpit' : 'chase');
   hud = new HUD($('#hud'), sim, act => doAction(act));

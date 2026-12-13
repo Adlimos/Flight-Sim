@@ -76,10 +76,13 @@ export class AircraftVisual {
     this.scene = scene; this.spec = spec; this.opts = opts;
     this.ready = false; this.model = null; this.t = 0;
     this.lights = { beacon: true, strobe: true, landing: false, nav: true };
-    this.load();
+    // settles once the model is drawn (or failed / was destroyed), for loading indicators
+    this.loaded = new Promise(res => { this._loaded = res; });
+    this.load().catch(e => { console.warn('aircraft model', e); this._loaded(false); });
   }
   async load() {
     const data = await getModelData(this.spec, this.opts);
+    if (this.destroyed) { this._loaded(false); return; }
     this.data = data;
     this.model = await Cesium.Model.fromGltfAsync({
       gltf: data.glb, basePath: glbBasePath(data.glb), upAxis: data.custom ? Cesium.Axis.Y : Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
@@ -87,9 +90,10 @@ export class AircraftVisual {
       shadows: this.opts.shadows ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.DISABLED,
       allowPicking: false, releaseGltfJson: false,
     });
-    if (this.destroyed) { this.model.destroy(); return; }
+    if (this.destroyed) { this.model.destroy(); this._loaded(false); return; }
     this.scene.primitives.add(this.model);
-    this.model.readyEvent.addEventListener(() => { this.ready = true; this.nodes = {}; for (const n of data.nodeNames) this.nodes[n] = this.model.getNode(n); });
+    this.model.readyEvent.addEventListener(() => { this.ready = true; this.nodes = {}; for (const n of data.nodeNames) this.nodes[n] = this.model.getNode(n); this._loaded(true); });
+    this.model.errorEvent?.addEventListener(e => { console.warn('aircraft model', e); this._loaded(false); });
   }
   setShow(v) { if (this.model) this.model.show = v; }
   // pushback tug, built on first use and carried in the aircraft's frame
@@ -224,5 +228,5 @@ export class AircraftVisual {
       if (show) node.matrix = Cesium.Matrix4.multiply(Cesium.Matrix4.fromColumnMajorArray(M), node.originalMatrix, new Cesium.Matrix4());
     }
   }
-  destroy() { this.destroyed = true; if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
+  destroy() { this.destroyed = true; this._loaded(false); if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
 }

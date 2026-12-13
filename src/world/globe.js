@@ -53,8 +53,44 @@ export function makeHeightSampler(viewer) {
     const k = viewer._terrainKind;
     if (k === 'none') return 0;
     if (k === 'terrarium') return terrariumHeight(lat, lon);
-    return viewer.scene.globe.getHeight(Cesium.Cartographic.fromRadians(lon, lat));
+    return providerHeight(viewer.terrainProvider, lat, lon);
   };
+}
+export async function providerHeightAsync(tp, lat, lon) {
+  for (let i = 0; i < 80; i++) { const h = providerHeight(tp, lat, lon); if (h !== undefined) return h; await new Promise(r => setTimeout(r, 100)); }
+  return undefined;
+}
+
+// Heights straight from the terrain provider's most detailed tiles (Cesium World Terrain etc.).
+// globe.getHeight() answers from whatever tile happens to be drawn, often a coarse one far off the real
+// ground, and airports, buildings and the aircraft were placed on that and left floating once it refined.
+const provTiles = new Map();
+let provOf = null;
+const scratchC = new Cesium.Cartographic();
+function providerHeight(tp, lat, lon) {
+  if (provOf !== tp) { provTiles.clear(); provOf = tp; }
+  const ts = tp.tilingScheme;
+  scratchC.longitude = lon; scratchC.latitude = lat; scratchC.height = 0;
+  let top = 15;
+  const av = tp.availability;
+  if (av) { const m = av.computeMaximumLevelAtPosition(scratchC); if (m >= 0) top = Math.min(top, m); }
+  for (let L = top; L >= 0; L--) {
+    const xy = ts.positionToTileXY(scratchC, L);
+    if (!xy) return undefined;
+    const key = L + '/' + xy.x + '/' + xy.y;
+    let e = provTiles.get(key);
+    if (e?.data) return e.data.interpolateHeight(ts.tileXYToRectangle(xy.x, xy.y, L), lon, lat);
+    if (e?.fail) continue; // not available at this level: try the parent
+    if (!e) {
+      const pr = tp.requestTileGeometry(xy.x, xy.y, L);
+      if (!pr) return undefined; // throttled, ask again next time
+      e = {}; provTiles.set(key, e);
+      pr.then(d => { e.data = d; }, () => { e.fail = true; });
+      if (provTiles.size > 400) provTiles.delete(provTiles.keys().next().value);
+    }
+    return undefined;
+  }
+  return undefined;
 }
 
 function terrariumProvider() {

@@ -113,6 +113,8 @@ export class AirportRenderer {
     return this.layouts.get(apt.ident);
   }
   pin(ident) { this.pinned.add(ident); }
+  // after the terrain source changes: drop everything so it is rebuilt on the new ground heights
+  reloadAll() { for (const id of [...this.loaded.keys()]) this.unload(id); this.lastCheck = -Infinity; }
 
   update(lat, lon, now, camPos, sunElev) {
     this.sun = sunElev;
