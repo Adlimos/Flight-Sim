@@ -275,7 +275,7 @@ export class Sim {
   // flight mode annunciator columns: [[top, bottom], ...]
   fma() {
     const ap = this.ap, G = '#4fdc6b', C = '#36c5e0', W = '#f2f5f7', M = '#e05ae0', A = '#f2a33a';
-    if (!ap.hasAP) return [[], [], [{ t: 'NO AUTOPILOT', c: '#8a97a3' }], [], []];
+    if (!ap.hasAP) return [[], [], [], [], []];
     const L = this.throttle, adv = this.advanced;
     const man = adv && L > 0.8 ? { t: L > 0.95 ? 'MAN TOGA' : 'MAN FLX', c: W, box: true } : null;
     const lvr = adv && ap.athr && L > 0.8 && !this.fm.onGround && this.fm.agl / FT > 1000 ? { t: 'LVR CLB', c: W, flash: true } : null;

@@ -219,7 +219,6 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 .wind svg { width: 18px; height: 18px; }
 .wind path { stroke: var(--cyan); stroke-width: 2.2; fill: none; }
 .hud-ap { position: absolute; right: 14px; bottom: 14px; width: 316px; background: rgba(30, 41, 51, .9); border: 1px solid var(--edge); border-radius: 8px; padding: 10px; backdrop-filter: blur(6px); }
-.ap-none { color: var(--ink-3); font-family: var(--cond); font-size: 1rem; padding: 4px; }
 .ap-row { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin-bottom: 6px; }
 .ap-knob { display: grid; grid-template-columns: 18px 18px 1fr 18px 18px; grid-template-rows: auto auto; align-items: center; background: var(--panel-3); border-radius: 5px; padding: 3px; }
 .ap-label { grid-column: 1 / -1; font-family: var(--cond); font-size: .74rem; color: var(--ink-3); text-align: center; }

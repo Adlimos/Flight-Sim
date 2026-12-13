@@ -271,7 +271,7 @@ async function startFlight() {
   if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState };
   setLoading('');
   if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
-  msg(where.air ? (sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
+  msg(where.air ? (!sim.ap.hasAP ? `In the air. The ${spec.short} has no autopilot: hand fly it.` : sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
     : where.parked ? (sim.coldDark ? 'Cold and dark. Tab opens the cockpit panels: start with the batteries on the overhead.' : 'At the gate. Release the parking brake (P), add a little throttle and steer with Q and E.')
       : `Lined up on runway ${rwy.ident}. Full throttle (F4) and rotate at ${spec.speeds.vr} kt.`);
 }

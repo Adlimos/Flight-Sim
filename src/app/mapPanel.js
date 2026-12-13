@@ -67,7 +67,7 @@ export class MapPanel {
   destroy() { this.el.remove(); }
   showKeys() {
     this.toggle(true);
-    this.el.querySelector('.fp-side').innerHTML = `<h2>Keys</h2><div class="keys small">${BINDINGS.map(g => `<div><h4>${g.group}</h4><dl>${g.items.map(([, label, keys]) => `<dt>${label}</dt><dd>${keys.slice(0, 2).map(k => `<kbd>${keyLabel(k)}</kbd>`).join(' ')}</dd>`).join('')}</dl></div>`).join('')}</div><button class="link back">Back to the flight plan</button>`;
+    this.el.querySelector('.fp-side').innerHTML = `<h2>Keys</h2><div class="keys small">${BINDINGS.filter(g => g.group !== 'Autoflight' || this.sim.ap.hasAP).map(g => `<div><h4>${g.group}</h4><dl>${g.items.map(([, label, keys]) => `<dt>${label}</dt><dd>${keys.slice(0, 2).map(k => `<kbd>${keyLabel(k)}</kbd>`).join(' ')}</dd>`).join('')}</dl></div>`).join('')}</div><button class="link back">Back to the flight plan</button>`;
     this.el.querySelector('.back').onclick = () => this.renderSide();
   }
   render() {
@@ -115,14 +115,14 @@ export class MapPanel {
     }).join('');
     side.innerHTML = `<h2>${esc(fp.name)}</h2>
       <p class="fp-meta"><label>Cruise <input class="cruise" type="number" step="1000" value="${fp.cruiseAlt}"> ft</label>${Math.round(fp.distToGo(fm.lat, fm.lon) / NM)} nm to go${ap.ils ? `, landing runway ${esc(ap.ils.ident)}` : ''}</p>
-      <div class="fp-actions"><button class="primary lnav">${ap.lat === 'LNAV' ? 'Following the route' : 'Follow route (LNAV)'}</button><button class="vnav">${ap.vert === 'VNAV' ? 'Managed altitude on' : 'Managed altitude (VNAV)'}</button></div>
+      ${ap.hasAP ? `<div class="fp-actions"><button class="primary lnav">${ap.lat === 'LNAV' ? 'Following the route' : 'Follow route (LNAV)'}</button><button class="vnav">${ap.vert === 'VNAV' ? 'Managed altitude on' : 'Managed altitude (VNAV)'}</button></div>` : ''}
       <ol class="wps">${rows}</ol>
       <form class="addwp"><label>Add waypoint <input class="wp" placeholder="VOR, NDB or airport" maxlength="6"></label><button>Insert before next</button></form>
       <p class="err" role="alert"></p>
       <button class="link clear">Remove the flight plan</button>`;
     side.querySelector('.cruise').onchange = e => { fp.cruiseAlt = +e.target.value; };
-    side.querySelector('.lnav').onclick = () => { sim.command('lnav'); this.renderSide(); };
-    side.querySelector('.vnav').onclick = () => { sim.command('vnav'); this.renderSide(); };
+    const lb = side.querySelector('.lnav'); if (lb) lb.onclick = () => { sim.command('lnav'); this.renderSide(); };
+    const vb = side.querySelector('.vnav'); if (vb) vb.onclick = () => { sim.command('vnav'); this.renderSide(); };
     side.querySelectorAll('[data-direct]').forEach(b => b.onclick = () => { fp.directTo(+b.dataset.direct, fm.lat, fm.lon); this.onMsg(`Direct to ${wps[fp.active].ident}`); this.renderSide(); });
     side.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const i = +b.dataset.del; wps.splice(i, 1); if (fp.active > i) fp.active--; fp.active = Math.max(1, Math.min(fp.active, wps.length - 1)); this.renderSide(); });
     side.querySelector('.addwp').onsubmit = e => {
@@ -148,7 +148,7 @@ export class MapPanel {
     fp.name = `Direct to ${dest.ident}`;
     sim.ap.fp = fp;
     if (arr) sim.ap.ils = { tlat: arr.tlat, tlon: arr.tlon, hdg: arr.hdg, elevFt: arr.elevFt, ident: arr.ident, apt: arr.apt, len: arr.len };
-    this.onMsg(`Route to ${dest.ident} loaded. Shift+N follows it.`);
+    this.onMsg(`Route to ${dest.ident} loaded.${this.sim.ap.hasAP ? ' Shift+N follows it.' : ''}`);
     this.renderSide();
   }
 
