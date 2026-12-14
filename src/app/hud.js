@@ -101,7 +101,7 @@ export class HUD {
   updatePush() {
     const sim = this.sim, fm = sim.fm, T = sim.tug;
     const show = fm.onGround && (T || (fm.gs < 0.5 && !fm.engines.some(e => e.throttle > 0.3)));
-    const state = !show ? '' : T ? `tug:${T.tail}:${T.stopping}:${T.waiting}:${Math.round(T.s)}` : 'idle';
+    const state = !show ? '' : T ? `tug:${T.tail}:${T.stopping}:${T.waiting}:${T.connect > 0}:${Math.round(T.s)}` : 'idle';
     if (state === this.pushState) return;
     this.pushState = state;
     this.push.style.display = show ? '' : 'none';
@@ -109,9 +109,9 @@ export class HUD {
     if (T) {
       const what = T.tail === 'manual' ? 'Q / E swing the tail' : T.tail === 'straight' ? 'Straight back' : `Tail ${T.tail}`;
       const left = isFinite(T.total) ? ` · ${Math.max(0, Math.round(T.total - T.s))} m to go` : ` · ${Math.round(T.s)} m`;
-      this.push.innerHTML = `<span class="push-label">${T.waiting ? 'Tug waiting: release the parking brake (P)' : T.stopping ? 'Tug stopping' : 'Pushing back'}</span><span class="push-sub">${what}${left}</span><button data-tail="stop">Stop</button>`;
+      this.push.innerHTML = `<span class="push-label">${T.connect > 0 ? 'Tug connecting' : T.waiting ? 'Tug waiting: release the parking brake (P)' : T.stopping ? 'Tug stopping' : 'Pushing back'}</span><span class="push-sub">${what}${left}</span><button data-tail="stop">Stop</button>`;
     } else {
-      this.push.innerHTML = `<span class="push-label">Pushback</span><button data-tail="left" title="Push back and swing the tail left (nose ends pointing right)">Tail left</button><button data-tail="straight">Straight</button><button data-tail="right" title="Push back and swing the tail right (nose ends pointing left)">Tail right</button><button data-tail="manual" title="Push back and steer the tail yourself with Q / E. U stops.">Steer (U)</button>`;
+      this.push.innerHTML = `<span class="push-label">Pushback</span><button data-tail="auto" title="Follow the stand's published pushback route (straight back where there is none)">Auto</button><button data-tail="left" title="Push back and swing the tail left (nose ends pointing right)">Tail left</button><button data-tail="straight">Straight</button><button data-tail="right" title="Push back and swing the tail right (nose ends pointing left)">Tail right</button><button data-tail="manual" title="Push back and steer the tail yourself with Q / E. U stops.">Steer (U)</button>`;
     }
   }
   update(dt) {

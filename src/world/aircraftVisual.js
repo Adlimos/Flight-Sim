@@ -105,23 +105,54 @@ export class AircraftVisual {
   setShow(v) { if (this.model) this.model.show = v; }
   // pushback tug, built on first use and carried in the aircraft's frame
   async setTug(on) {
+    if (on === this.tugOn) return;
     this.tugOn = on;
-    if (!on || this.tug || this.tugLoading) { if (this.tug) this.tug.show = on; return; }
+    // drive in from ahead and to the side; drive away when unhooked
+    this.tugAnim = on ? { mode: 'in', t: 0 } : (this.tug ? { mode: 'out', t: 0, base: Cesium.Matrix4.clone(this.lastMM || this.tug.modelMatrix) } : null);
+    if (!on || this.tug || this.tugLoading) { if (this.tug && on) this.tug.show = true; return; }
     this.tugLoading = true;
     const s = this.spec, legs = s.gear.legs, steer = legs.find(l => l.steer && l.x > 0) || legs.reduce((a, l) => l.x > a.x ? l : a, legs[0]);
     const zc = Math.max(...legs.map(l => l.z + (l.r ?? s.gear.wheelR ?? 0.5))) - 0.45 * (s.gear.stroke || 0);
+    this.tugX = steer.x;
     const glb = await buildTugGLB(steer.x, -zc, s.L < 16);
     const m = await Cesium.Model.fromGltfAsync({ gltf: glb, basePath: glbBasePath(glb), upAxis: Cesium.Axis.Z, forwardAxis: Cesium.Axis.X, allowPicking: false });
     if (this.destroyed) { m.destroy(); return; }
     this.scene.primitives.add(m); this.tug = m; m.show = this.tugOn;
+    if (this.tugAnim) this.tugAnim.t = 0;
     if (this.lastMM) m.modelMatrix = this.lastMM;
+  }
+  // the tug's own motion relative to the nose gear: [forward m, left m, yaw rad]
+  placeTug(mm, dt) {
+    const A = this.tugAnim, sx = this.tugX ?? 0;
+    let off = [0, 0, 0], base = mm;
+    if (A) {
+      A.t += dt;
+      const ease = x => x < 0 ? 0 : x > 1 ? 1 : x * x * (3 - 2 * x);
+      if (A.mode === 'in') {
+        // a curve in from 30 m ahead and 12 m to the side, swinging round to face the aircraft
+        const k = 1 - ease(A.t / 4.6);
+        off = [30 * k, 12 * k * k, 0.9 * k];
+        if (A.t > 4.6) this.tugAnim = null;
+      } else {
+        base = A.base;
+        const t = Math.max(0, A.t - 1.5), d = Math.min(0.5 * 1.2 * t * t, 3.5 * t);
+        const yaw = Math.min(0.9, d / 18);
+        off = [d * Math.cos(yaw * 0.5), d * Math.sin(yaw * 0.5) * 1.2, yaw];
+        if (A.t > 14) { this.tug.show = false; this.tugAnim = null; return; }
+      }
+    } else if (!this.tugOn) { this.tug.show = false; return; }
+    this.tug.show = true;
+    const c = Math.cos(off[2]), s = Math.sin(off[2]);
+    // base * T(sx + off) * Rz(yaw) * T(-sx)
+    const M = Cesium.Matrix4.fromArray([c, s, 0, 0, -s, c, 0, 0, 0, 0, 1, 0, sx + off[0] - c * sx, off[1] - s * sx, 0, 1]);
+    this.tug.modelMatrix = Cesium.Matrix4.multiply(base, M, this.tug.modelMatrix);
   }
   // state: { lat, lon, alt, q, surf:{up,ur,uy}, flapFrac, gearPos, spoiler, props:[{angle,rpm}], droop }
   update(st, dt) {
     if (!this.model) return;
     this.t += dt;
     const mm = modelMatrix(st.lat, st.lon, st.alt, st.q, scratchM);
-    if (this.tug) { this.tug.modelMatrix = Cesium.Matrix4.clone(mm, this.tug.modelMatrix); }
+    if (this.tug) this.placeTug(mm, dt);
     this.lastMM = Cesium.Matrix4.clone(mm, this.lastMM);
     this.model.modelMatrix = this.data?.custom ? Cesium.Matrix4.multiply(mm, this.data.custom, new Cesium.Matrix4()) : Cesium.Matrix4.clone(mm, this.model.modelMatrix);
     if (!this.ready) return;

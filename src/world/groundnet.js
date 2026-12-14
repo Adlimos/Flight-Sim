@@ -125,7 +125,7 @@ export function buildLayoutGN(apt, gn, base) {
     const span = Math.max(12, Math.min(80, near - 3, Math.max(2 * r10 / 10, 36)));
     const cls = standClass(span);
     const pushP = push >= 0 && G.nodes[push] ? G.nodes[push].p : [at[0] - f[0] * 45, at[1] - f[1] * 45];
-    const st = { p: [stop[0] - f[0] * STAND[cls].ref, stop[1] - f[1] * STAND[cls].ref], stop, hdg, name, lead: pushP, node: i, cls, maxSpan: span, width: Math.min(span + 6, near), big: cls === 'E' || cls === 'F', kind: KIND[type] || 'gate', airlines: airlines ? airlines.split(',') : [] };
+    const st = { p: [stop[0] - f[0] * STAND[cls].ref, stop[1] - f[1] * STAND[cls].ref], stop, hdg, name, lead: pushP, pushNode: push >= 0 && G.nodes[push] ? push : null, node: i, cls, maxSpan: span, width: Math.min(span + 6, near), big: cls === 'E' || cls === 'F', kind: KIND[type] || 'gate', airlines: airlines ? airlines.split(',') : [] };
     L.stands.push(st);
     G.nodes[i].p = st.p;
     L.pads.push({ c: at, r: Math.max(span / 2 + 6, 20) });

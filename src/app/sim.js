@@ -194,56 +194,141 @@ export class Sim {
     this.afterStep();
   }
 
-  // Pushback. tail: 'left' | 'right' (the tug pushes straight back, then swings the tail so the
-  // aircraft ends on the taxilane facing along it), 'straight', or 'manual' (straight back while
-  // Q / E swing the tail; press the pushback key again to stop).
+  // Pushback. tail: 'left' | 'right' (straight back to the taxilane, then a smooth turn so the
+  // aircraft ends on its centreline facing along it), 'straight', 'auto' (the stand's published
+  // pushback route where there is one) or 'manual' (straight back while Q / E swing the tail; press
+  // the pushback key again to stop). The tug drives up and hooks on first, and the push follows the
+  // path with a pure-pursuit controller and gentle acceleration.
   pushback(opt = {}) {
     const fm = this.fm, s = this.spec;
     if (this.tug) return this.stopPushback();
     if (!fm.onGround || fm.gs > 1) { this.emit('msg', 'Pushback needs the aircraft stopped on the ground'); return false; }
-    const tail = opt.tail || 'manual';
+    let tail = opt.tail || 'manual';
+    const P = this.pushFrame();
+    const here = P.toLocal(fm.lat, fm.lon), h = fm.heading;
+    const f = [Math.sin(h), Math.cos(h)], b = [-f[0], -f[1]], r = [Math.cos(h), -Math.sin(h)];
     // how far back the taxilane is, when we are on a stand
     let D = Math.max(30, s.L * 0.9);
     const st = this.stand, L = this.layout;
     if (st && L) {
-      const here = L.P.toLocal(fm.lat, fm.lon), f = [Math.sin(fm.heading), Math.cos(fm.heading)];
-      const d = [here[0] - st.lead[0], here[1] - st.lead[1]];
+      const lead = P.fromLayout(st.lead);
+      const d = [here[0] - lead[0], here[1] - lead[1]];
       const back = d[0] * f[0] + d[1] * f[1], side = Math.abs(d[0] * f[1] - d[1] * f[0]);
       if (back > 15 && back < 400 && side < 40 && Math.abs(wrapPi(fm.heading - st.hdg)) < 25 * DEG) D = back;
     }
-    const R = clamp(D * 0.5, 15, 45);
-    const segs = tail === 'manual' ? [{ len: Infinity, manual: true }]
-      : tail === 'straight' ? [{ len: D, rate: 0 }]
-        : [{ len: Math.max(0, D - R), rate: 0 }, { len: R * Math.PI / 2, rate: (tail === 'left' ? 1 : -1) / R }];
-    this.tug = { segs, i: 0, segS: 0, s: 0, total: segs.reduce((a, g) => a + g.len, 0), v: 0, vmax: 1.4, rmin: Math.max(12, s.L * 0.4), tail, waiting: false, stopping: false };
-    this.emit('msg', tail === 'manual' ? 'Tug connected: pushing back. Q / E swing the tail, U stops.' : `Tug connected: pushing back, tail ${tail}.`);
+    let pts = null;
+    if (tail !== 'manual') {
+      const real = this.pushRoute(P, here);
+      if (real && (tail === 'auto' || real.tail === tail)) { pts = real.pts; tail = real.tail; }
+      else {
+        if (tail === 'auto') tail = 'straight';
+        const R = clamp(Math.max(D * 0.55, s.L * 0.45), 14, Math.max(14, D));
+        pts = [];
+        const straight = tail === 'straight' ? D : Math.max(0, D - R);
+        for (let d = 0; d <= straight; d += 1) pts.push([here[0] + b[0] * d, here[1] + b[1] * d]);
+        if (tail !== 'straight') {
+          const side = tail === 'left' ? -1 : 1, p1 = [here[0] + b[0] * straight, here[1] + b[1] * straight];
+          // a little further than a quarter turn of track, then a straight run-out to settle the nose
+          for (let k = 1; k <= 30; k++) {
+            const th = k / 30 * Math.PI / 2;
+            pts.push([p1[0] + b[0] * R * Math.sin(th) + r[0] * side * R * (1 - Math.cos(th)), p1[1] + b[1] * R * Math.sin(th) + r[1] * side * R * (1 - Math.cos(th))]);
+          }
+          const e = pts[pts.length - 1], dir = [r[0] * side, r[1] * side];
+          for (let d = 1; d <= Math.min(12, s.L * 0.3); d += 1) pts.push([e[0] + dir[0] * d, e[1] + dir[1] * d]);
+        }
+      }
+    }
+    const cum = [0];
+    if (pts) for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]));
+    this.tug = { P, pts, cum, k: 0, s: 0, total: pts ? cum[cum.length - 1] : Infinity, v: 0, vmax: s.L > 50 ? 1.2 : 1.5, rmin: Math.max(12, s.L * 0.4), tail, waiting: false, stopping: false, connect: 5, manual: !pts };
+    this.emit('msg', tail === 'manual' ? 'Tug connecting. It pushes straight back: Q / E swing the tail, U stops.' : `Tug connecting: push back, tail ${tail === 'straight' ? 'straight' : tail}.`);
     this.emit('tug', this.tug);
     return true;
+  }
+  // local metres for the push: the airport layout's frame where there is one
+  pushFrame() {
+    const L = this.layout, fm = this.fm;
+    if (L) return { toLocal: (la, lo) => L.P.toLocal(la, lo), fromLayout: p => p };
+    const lat0 = fm.lat, lon0 = fm.lon, k = 6371000, c = Math.cos(lat0);
+    return { toLocal: (la, lo) => [(lo - lon0) * k * c, (la - lat0) * k], fromLayout: p => p };
+  }
+  // the stand's published pushback route (FlightGear ground networks), smoothed
+  pushRoute(P, here) {
+    const st = this.stand, L = this.layout;
+    if (!st || !L?.gn || st.pushNode == null) return null;
+    const G = L.graph, prev = new Map([[st.node, -1]]), q = [st.node];
+    while (q.length) {
+      const u = q.shift(); if (u === st.pushNode) break;
+      for (const e of G.edges) {
+        if (!(e.push || e.a === st.node || e.b === st.node) || (e.a !== u && e.b !== u)) continue;
+        const v = e.a === u ? e.b : e.a;
+        if (!prev.has(v)) { prev.set(v, u); q.push(v); }
+      }
+    }
+    if (!prev.has(st.pushNode)) return null;
+    const ids = []; for (let v = st.pushNode; v !== -1; v = prev.get(v)) ids.unshift(v);
+    let pts = [here, ...ids.slice(1).map(id => G.nodes[id].p)];
+    // Chaikin corner cutting: a smooth path the tug can follow
+    for (let it = 0; it < 3; it++) {
+      const o = [pts[0]];
+      for (let i = 0; i < pts.length - 1; i++) { const a = pts[i], c = pts[i + 1]; o.push([a[0] * 0.75 + c[0] * 0.25, a[1] * 0.75 + c[1] * 0.25], [a[0] * 0.25 + c[0] * 0.75, a[1] * 0.25 + c[1] * 0.75]); }
+      o.push(pts[pts.length - 1]); pts = o;
+    }
+    let len = 0; for (let i = 1; i < pts.length; i++) len += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    if (len < 15 || len > 400) return null;
+    // which way the tail swings: the end of the route against the starting heading
+    const h = this.fm.heading, e = pts[pts.length - 1], a = pts[Math.max(0, pts.length - 4)];
+    const back = Math.atan2(e[0] - a[0], e[1] - a[1]);           // direction of travel at the end
+    const turn = wrapPi(back - (h + Math.PI));
+    const tail = Math.abs(turn) < 25 * DEG ? 'straight' : turn > 0 ? 'right' : 'left';
+    return { pts, tail };
   }
   stopPushback() { if (this.tug && !this.tug.stopping) { this.tug.stopping = true; this.emit('msg', 'Tug stopping'); } }
   tugStep(h) {
     const fm = this.fm, T = this.tug;
     if (!fm.onGround) { this.tug = null; this.emit('tug', null); return; }
+    const halt = () => { fm.vel[0] = fm.vel[1] = 0; fm.w[2] = 0; };
+    // the tug drives up and hooks on
+    if (T.connect > 0) {
+      halt(); T.connect -= h;
+      if (T.stopping) { this.tug = null; this.emit('tug', null); this.emit('msg', 'Pushback cancelled'); return; }
+      if (T.connect <= 0) this.emit('msg', T.manual ? 'Pushing back: Q / E swing the tail, U stops.' : 'Pushing back.');
+      return;
+    }
     if (fm.parkingBrake || fm.brakeL > 0.3) {
-      T.v = 0;
+      T.v = 0; halt();
       if (T.stopping) { this.tug = null; this.emit('tug', null); this.emit('msg', 'Tug disconnected'); return; }
       if (!T.waiting) { T.waiting = true; this.emit('msg', 'Tug waiting: release the parking brake (P)'); }
       return;
     }
     T.waiting = false;
-    const seg = T.segs[T.i];
-    // ease off over the last metres, gentle start
-    const left = T.total - T.s;
-    const target = T.stopping ? 0 : Math.min(T.vmax, 0.2 + left * 0.3);
-    T.v += clamp(target - T.v, -0.6 * h, 0.35 * h);
-    const v = Math.max(0, T.v), hd = fm.heading;
+    const hd = fm.heading;
+    let left = Infinity, w = 0;
+    if (!T.manual) {
+      // progress: the nearest point on the path, searching ahead of the last one
+      const p = T.P.toLocal(fm.lat, fm.lon), pts = T.pts;
+      let best = T.k, bd = Infinity;
+      for (let i = T.k; i < Math.min(pts.length, T.k + 40); i++) { const d = Math.hypot(pts[i][0] - p[0], pts[i][1] - p[1]); if (d < bd) { bd = d; best = i; } }
+      T.k = best; T.s = T.cum[best];
+      left = T.total - T.s;
+      // pure pursuit, backwards: aim the tail at a point further along the path
+      const Ld = clamp(this.spec.L * 0.35, 7, 18);
+      let j = best; while (j < pts.length - 1 && T.cum[j] - T.cum[best] < Ld) j++;
+      const tgt = pts[j], brg = Math.atan2(tgt[0] - p[0], tgt[1] - p[1]);
+      const alpha = wrapPi(brg - (hd + Math.PI));
+      w = 2 * Math.sin(alpha) / Math.max(Ld, Math.hypot(tgt[0] - p[0], tgt[1] - p[1]));
+    }
+    // speed: smooth start, slower in the turn, easing to a stop at the end
+    const curve = Math.abs(w) * Math.max(T.v, 0.3) > 0.02;
+    const target = T.stopping ? 0 : Math.min(curve ? T.vmax * 0.75 : T.vmax, Math.sqrt(2 * 0.12 * Math.max(0, left - 0.4)));
+    T.v += clamp(target - T.v, -0.3 * h, 0.18 * h);
+    const v = Math.max(0, T.v);
     fm.vel[0] = -Math.cos(hd) * v; fm.vel[1] = -Math.sin(hd) * v;
     // yaw rate (positive = nose right = tail left)
-    fm.w[2] = seg.manual ? clamp(-(this.ctl?.yaw || 0), -1, 1) * v / T.rmin : seg.rate * v;
-    T.s += v * h; T.segS += v * h;
-    if (T.segS >= seg.len) { T.i++; T.segS = 0; }
-    if (T.i >= T.segs.length || (T.stopping && T.v <= 0.01)) {
-      fm.vel[0] = fm.vel[1] = 0; fm.w[2] = 0; this.tug = null;
+    fm.w[2] = T.manual ? clamp(-(this.ctl?.yaw || 0), -1, 1) * v / T.rmin : clamp(w * v, -v / T.rmin, v / T.rmin);
+    if (T.manual) T.s += v * h;
+    if ((!T.manual && left < 0.4 && T.v < 0.05) || (T.stopping && T.v <= 0.01)) {
+      halt(); this.tug = null;
       this.emit('tug', null);
       this.emit('msg', 'Pushback complete, tug disconnected. Set the parking brake (P), then start the engines and taxi.');
     }
