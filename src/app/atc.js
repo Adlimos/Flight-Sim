@@ -2,11 +2,11 @@
 // browser's speech synthesis, with optional push-to-talk speech recognition (hold V).
 // Covers clearance, pushback, taxi (route drawn on the ground), takeoff, departure, centre,
 // approach, landing and taxi-in, plus ATIS, and reacts to runway incursions and altitude busts.
-import * as Cesium from 'cesium';
 import { findPath, standFits, standPose } from '../world/airportLayout.js';
 import { DEG, FT, KT, NM, clamp, distance, bearing, wrapPi, rng } from '../sim/math.js';
 import { metarOf } from './menu.js';
 import { TELEPHONY } from '../models/liveries.js';
+import { TaxiMap } from './taxiMap.js';
 
 const NATO = ['Alfa', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike', 'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu'];
 const DIG = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'niner'];
@@ -21,6 +21,21 @@ const fmtAlt = ft => ft >= 18000 ? 'FL' + Math.round(ft / 100) : ft.toLocaleStri
 
 
 const UNITS = { DEL: 'Clearance', GND: 'Ground', TWR: 'Tower', DEP: 'Departure', CTR: 'Center', APP: 'Approach', ATIS: 'ATIS' };
+// words that carry a request's meaning, with the ways pilots say them; used to match spoken requests
+const SYN = [
+  ['clearance', /\b(ifr|clearance|clearence|cleared|flight plan)\b/], ['skip', /\b(skip|without)\b/],
+  ['pushback', /\b(push ?back|push|pushing)\b/], ['taxi', /\b(taxi|taxiing)\b/],
+  ['departure', /\b(departure|depart|take ?off|takeoff)\b/], ['ready', /\b(ready|holding short|holding point)\b/],
+  ['weather', /\b(atis|weather|information|metar|wind)\b/], ['again', /\b(say again|repeat|again|pardon)\b/],
+  ['higher', /\b(higher|climb|climbing)\b/], ['lower', /\b(lower|descend|descent|descending)\b/],
+  ['landing', /\b(land|landing)\b/], ['ils', /\b(ils|approach|localizer)\b/], ['runway', /\b((different|another|other) runway|change (the )?runway)\b/],
+  ['goaround', /\b(go ?around|going around|missed approach)\b/], ['gate', /\b(gate|stand|parking|parked|ramp)\b/],
+  ['return', /\b(return|back to|go back)\b/], ['complete', /\b(complete|completed|done|finished)\b/],
+  ['clear', /\b(clear of|vacated|vacating|off the runway)\b/], ['checkin', /\b(check ?in|checking in|with you)\b/],
+  ['nearest', /\b(nearest|divert|diversion|emergency|mayday|pan pan)\b/], ['vectors', /\b(vectors|vector|heading)\b/],
+];
+const intents = text => { const t = ' ' + String(text).toLowerCase().replace(/[^a-z0-9 ]/g, ' ') + ' '; return SYN.filter(([, re]) => re.test(t)).map(([k]) => k); };
+
 export class ATC {
   constructor(root, { sim, db, airports, traffic, weather, audio, voice, apt, rwy, where, airline, onMsg }) {
     Object.assign(this, { sim, db, airports, traffic, weather, audio, voice, onMsg });
@@ -45,7 +60,7 @@ export class ATC {
     this.log = []; this.open = false; this.pending = null;
     this.el = document.createElement('div'); this.el.className = 'atc'; this.el.hidden = true;
     root.appendChild(this.el);
-    this.routeEnt = null;
+    this.root = root; this.taxiMap = null;
     this.checkT = 0; this.warned = {};
     this.render();
     this.setupVoiceInput();
@@ -58,7 +73,11 @@ export class ATC {
     if (where.runway) setTimeout(() => this.atc(`${this.spoken}, runway ${sayRunway(rwy.ident)}, ${this.weather.spokenWind()}, cleared for takeoff.`, `${this.short}, runway ${rwy.ident}, ${this.weather.spokenWind()}, cleared for takeoff.`), 2500);
     if (where.approach) { this.phase = 'final'; this.clearedLand = false; setTimeout(() => this.onMsg('Tower is waiting for your call. T opens the radio.'), 4000); }
   }
-  destroy() { removeEventListener('keydown', this.keyH, true); this.clearRoute(); this.el.remove(); speechSynthesis?.cancel(); this.rec?.abort?.(); }
+  destroy() {
+    removeEventListener('keydown', this.keyH, true);
+    if (this.pttDown) { removeEventListener('keydown', this.pttDown, true); removeEventListener('keyup', this.pttUp, true); }
+    this.clearRoute(); this.el.remove(); speechSynthesis?.cancel(); try { this.rec?.abort?.(); } catch {}
+  }
   toggle(v = !this.open) { this.open = v; this.el.hidden = !v; if (v) this.render(); }
   close() { if (!this.open) return false; this.toggle(false); return true; }
 
@@ -104,6 +123,12 @@ export class ATC {
       u.voice = vs[idx % vs.length];
     }
     u.rate = who === 'pilot' ? 1.15 : 1.08; u.pitch = who === 'pilot' ? 0.9 : who === 'ai' ? 1.1 : 0.85; u.volume = who === 'ai' ? 0.6 : 0.9;
+    // radio keying around each transmission; keep a reference so Chrome does not drop the utterance
+    u.onstart = () => this.audio?.radio?.('open', who);
+    u.onend = u.onerror = () => { this.audio?.radio?.('close', who); this.utter = this.utter?.filter(x => x !== u); };
+    (this.utter ||= []).push(u);
+    // Chrome can leave speech paused after the tab was in the background
+    if (speechSynthesis.paused) speechSynthesis.resume();
     speechSynthesis.speak(u);
   }
   // controller transmission to us
@@ -141,7 +166,7 @@ export class ATC {
         if (this.unit === 'DEL') add('Skip clearance, call ground', () => this.handoff('GND', this.apt, true));
         add('Request taxi (no pushback)', () => this.reqTaxi());
         break;
-      case 'pushback': if (!this.sim.tug) add('Pushback complete, request taxi', () => this.reqTaxi()); break;
+      case 'pushback': add(this.sim.tug ? 'Request taxi' : 'Pushback complete, request taxi', () => this.reqTaxi()); break;
       case 'taxi':
         add('Ready for departure', () => this.readyDep());
         add('Request a different runway', () => this.reqTaxi(true));
@@ -232,9 +257,9 @@ export class ATC {
       const via = path.names.length ? path.names.join(' ') : 'the apron';
       const viaSp = path.names.map(n => n.replace(/^([A-Z])(\d*)$/, (m, a, d) => NATO[a.charCodeAt(0) - 65] + (d ? ' ' + sayDigits(d) : ''))).join(', ') || 'the apron';
       this.atc(`${this.short}, taxi to holding point ${hold.name.replace(/^([A-Z])(\d*)$/, (m, a, d) => NATO[a.charCodeAt(0) - 65] + (d ? ' ' + sayDigits(d) : ''))}, runway ${sayRunway(rwy.ident)}, via ${viaSp}. Hold short of runway ${sayRunway(rwy.ident)}.`,
-        `${this.cs}, taxi to holding point ${hold.name} runway ${rwy.ident} via ${via}, hold short runway ${rwy.ident}. Follow the magenta line.`);
+        `${this.cs}, taxi to holding point ${hold.name} runway ${rwy.ident} via ${via}, hold short runway ${rwy.ident}. Your route is on the taxi map.`);
       this.phase = 'taxi'; this.holdNode = hold;
-      this.drawRoute(path.ids.map(id => G.nodes[id].p), L);
+      this.drawRoute(G, path.ids, null, L, { title: `Taxi to ${hold.name} · runway ${rwy.ident}`, via: path.names.length ? 'via ' + path.names.join(', ') : 'via the apron', end: 'hold', endLabel: `${hold.name} · hold short ${rwy.ident}`, rwyIdent: rwy.ident });
       this.sim.ap.ils ||= null;
       if (!this.sim.ap.fp) this.sim.ap.hdg = Math.round(((rwy.hdg / DEG) + 360) % 360);
     }, 1800);
@@ -347,8 +372,8 @@ export class ATC {
       this.reserved = false;
       if (!path) { this.atc(`${this.short}, taxi to parking at your discretion.`, `${this.cs}, taxi to parking at your discretion.`); this.phase = 'taxi-in'; return; }
       if (stand) stand.taken = 'player';
-      this.atc(`${this.short}, taxi to stand ${stand.name.split('').map(c => /[A-Z]/.test(c) ? NATO[c.charCodeAt(0) - 65] : DIG[+c]).join(' ')} via ${path.names.join(', ') || 'the apron'}.`, `${this.cs}, taxi to stand ${stand.name} via ${path.names.join(' ') || 'the apron'}. Follow the magenta line.`);
-      this.drawRoute([...path.ids.slice(0, -1).map(id => G.nodes[id].p), standPose(stand, this.sim.spec).p], L);
+      this.atc(`${this.short}, taxi to stand ${stand.name.split('').map(c => /[A-Z]/.test(c) ? NATO[c.charCodeAt(0) - 65] : DIG[+c]).join(' ')} via ${path.names.join(', ') || 'the apron'}.`, `${this.cs}, taxi to stand ${stand.name} via ${path.names.join(' ') || 'the apron'}. Your route is on the taxi map.`);
+      this.drawRoute(G, path.ids.slice(0, -1), standPose(stand, this.sim.spec).p, L, { title: `Taxi to stand ${stand.name}`, via: path.names.length ? 'via ' + path.names.join(', ') : 'via the apron', end: 'stand', endLabel: `Stand ${stand.name}` });
       this.phase = 'taxi-in';
     }, 1600);
   }
@@ -372,12 +397,19 @@ export class ATC {
     for (const n of G.nodes) { if (n.runway && !allowRunway) continue; const d = Math.hypot(n.p[0] - p[0], n.p[1] - p[1]); if (d < bd) { bd = d; best = n.id; } }
     return best;
   }
-  drawRoute(pts, L) {
+  // the cleared route goes on the taxi chart (no line painted on the ground)
+  drawRoute(G, ids, last, L, info) {
     this.clearRoute();
-    const pos = pts.map(p => { const [la, lo] = L.P.toGeo(...p); return Cesium.Cartesian3.fromRadians(lo, la); });
-    this.routeEnt = this.airports.viewer.entities.add({ polyline: { positions: pos, width: 7, clampToGround: true, material: Cesium.Color.fromCssColorString('#e05ae0').withAlpha(0.9), zIndex: 20 } });
+    const pts = ids.map(id => G.nodes[id].p), segNames = [];
+    for (let i = 1; i < ids.length; i++) {
+      const a = ids[i - 1], b = ids[i];
+      segNames.push(G.edges.find(e => (e.a === a && e.b === b) || (e.a === b && e.b === a))?.name || '');
+    }
+    if (last) { pts.push(last); segNames.push('STAND'); }
+    if (pts.length < 2) return;
+    this.taxiMap = new TaxiMap(this.root, L, { ...info, pts, segNames }, () => ({ lat: this.fm.lat, lon: this.fm.lon, heading: this.fm.heading }));
   }
-  clearRoute() { if (this.routeEnt) { this.airports.viewer.entities.remove(this.routeEnt); this.routeEnt = null; } }
+  clearRoute() { this.taxiMap?.destroy(); this.taxiMap = null; }
 
   // ------------------------------------------------------------------ monitoring
   update(dt) {
@@ -465,8 +497,14 @@ export class ATC {
     this.el.innerHTML = `<header><div class="freq"><b>${esc(this.unitName())}</b><span>${fmtFreq(this.freq(this.unitApt, this.unit) || 122.8)}</span></div><div class="cs">${esc(this.cs)} · squawk ${this.squawk}</div><button class="close" aria-label="Close radio">×</button></header>
       <ol class="log">${this.log.slice(-12).map(l => `<li class="${l.kind}"><span>${esc(l.who)}</span>${esc(l.text)}</li>`).join('')}</ol>
       <div class="opts"></div>
-      ${this.recOk ? `<p class="ptt">Hold <kbd>V</kbd> and speak a request, or press a number.</p>` : '<p class="ptt">Press a number or click a request.</p>'}`;
+      ${this.recOk ? `<div class="ptt"><button class="talk" aria-label="Hold to talk">Hold to talk <kbd>V</kbd></button><span class="ptt-live">Say a request, or press its number.</span></div>`
+        : '<p class="ptt">Press a number or click a request. Speaking to ATC needs Chrome, Edge or Safari.</p>'}`;
     this.el.querySelector('.close').onclick = () => this.toggle(false);
+    const talk = this.el.querySelector('.talk');
+    if (talk) {
+      talk.onpointerdown = e => { e.preventDefault(); talk.setPointerCapture?.(e.pointerId); this.talkStart(); };
+      talk.onpointerup = talk.onpointercancel = () => this.talkStop();
+    }
     const log = this.el.querySelector('.log'); log.scrollTop = log.scrollHeight;
     this.renderOptions();
   }
@@ -479,30 +517,83 @@ export class ATC {
     box.innerHTML = opts.map((o, i) => `<button data-i="${i}"><kbd>${i + 1}</kbd>${esc(o.label)}</button>`).join('');
     box.querySelectorAll('button').forEach(b => b.onclick = () => this.choose(opts[+b.dataset.i]));
   }
+  // push to talk: hold V (or the talk button) and say a request. Chrome, Edge and Safari have speech
+  // recognition (Chrome's and Edge's go through an online service); Firefox does not.
   setupVoiceInput() {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    this.recOk = !!SR;
     if (!SR) return;
-    this.recOk = true;
-    let active = false;
-    const start = () => {
-      if (active) return; active = true;
-      const rec = this.rec = new SR(); rec.lang = 'en-US'; rec.interimResults = false; rec.maxAlternatives = 3;
+    let active = false, heard = '', stopT = 0;
+    const show = text => { const el = this.el.querySelector('.ptt-live'); if (el) el.textContent = text; };
+    this.talkStart = () => {
+      if (!this.open) this.toggle(true);
+      clearTimeout(stopT);
+      if (active) return;
+      active = true; heard = '';
+      const rec = this.rec = new SR();
+      rec.lang = 'en-US'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 3;
       rec.onresult = e => {
-        const said = [...e.results[0]].map(r => r.transcript.toLowerCase());
-        const opts = this.options();
-        let best = null, bs = 0;
-        for (const o of opts) {
-          const words = o.label.toLowerCase().replace(/[^a-z0-9 ]/g, '').split(' ').filter(w => w.length > 2);
-          for (const s of said) { const sc = words.filter(w => s.includes(w)).length / Math.max(3, words.length); if (sc > bs) { bs = sc; best = o; } }
-        }
-        if (best && bs >= 0.34) this.choose(best);
-        else { this.push('sys', `Not understood: “${said[0]}”. Try the wording of one of the requests.`, ''); this.render(); }
+        heard = [...e.results].map(r => r[0].transcript).join(' ').trim();
+        show(heard ? `\u201c${heard}\u201d` : 'Listening\u2026');
+        this.alts = [...e.results].filter(r => r.isFinal).flatMap(r => [...r].map(x => x.transcript));
       };
-      rec.onend = () => { active = false; this.el.classList.remove('talking'); };
-      rec.onerror = () => { active = false; };
-      try { rec.start(); this.el.classList.add('talking'); } catch { active = false; }
+      rec.onend = () => {
+        active = false; this.el.classList.remove('talking');
+        const said = [heard, ...(this.alts || [])].filter(Boolean);
+        this.alts = null;
+        if (said.length) this.understand(said);
+        this.audio?.radio?.('release');
+      };
+      rec.onerror = e => {
+        active = false; this.el.classList.remove('talking');
+        const why = {
+          'not-allowed': 'The microphone is blocked. Allow it for this site (the icon in the address bar), then hold V again.',
+          'service-not-allowed': 'The microphone is blocked. Allow it for this site (the icon in the address bar), then hold V again.',
+          'audio-capture': 'No microphone was found.',
+          'network': 'Speech recognition needs an internet connection in this browser. Press a number instead.',
+          'no-speech': 'Nothing was heard. Hold V while you speak, then let go.',
+        }[e.error];
+        if (why) { this.push('sys', why, ''); this.render(); }
+      };
+      try { rec.start(); this.el.classList.add('talking'); show('Listening\u2026'); this.audio?.radio?.('key'); }
+      catch { active = false; }
     };
-    addEventListener('keydown', this.pttDown = e => { if (e.code === 'KeyV' && !e.repeat && this.open && !(e.target?.tagName === 'INPUT')) { e.preventDefault(); start(); } });
-    addEventListener('keyup', this.pttUp = e => { if (e.code === 'KeyV' && this.rec) try { this.rec.stop(); } catch {} });
+    // a short delay after letting go, so the end of the sentence is not cut off
+    this.talkStop = () => { clearTimeout(stopT); stopT = setTimeout(() => { try { this.rec?.stop(); } catch {} }, 350); };
+    const typing = t => t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable);
+    addEventListener('keydown', this.pttDown = e => {
+      if (e.code !== 'KeyV' || e.shiftKey || e.ctrlKey || e.metaKey || e.altKey || typing(e.target)) return;
+      e.preventDefault(); e.stopImmediatePropagation();
+      if (!e.repeat) this.talkStart();
+    }, true);
+    addEventListener('keyup', this.pttUp = e => { if (e.code === 'KeyV') this.talkStop(); }, true);
+  }
+  // match what was said against the requests on offer
+  understand(said) {
+    const opts = this.options();
+    if (!opts.length) return;
+    const norm = t => ' ' + t.toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ') + ' ';
+    // "option two", "number 3"
+    const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9 };
+    for (const t of said) {
+      const m = /(?:option|number|request) (one|two|three|four|five|six|seven|eight|nine|[1-9]) ?$/.exec(norm(t).trim());
+      if (m) { const o = opts[(NUM[m[1]] || +m[1]) - 1]; if (o) { this.choose(o); return; } }
+    }
+    let best = null, bs = 0;
+    for (const o of opts) {
+      const want = intents(o.label.replace(/\(.*?\)/g, ''));
+      if (!want.length) continue;
+      for (const t of said) {
+        const got = intents(t);
+        const hit = want.filter(w => got.includes(w)).length;
+        const sc = hit / want.length + hit * 0.01; // more matched words wins a tie
+        if (sc > bs) { bs = sc; best = o; }
+      }
+    }
+    // a readback is accepted from its usual words alone
+    const rb = opts.find(o => /read back/i.test(o.label));
+    if (rb && said.some(t => /cleared|squawk|read ?back|wilco|roger|climb|maintain/.test(norm(t)))) { best = rb; bs = 1; }
+    if (best && bs >= 0.5) this.choose(best);
+    else { this.push('sys', `Not understood: \u201c${said[0]}\u201d. Say one of the requests, for example \u201c${opts[0].label}\u201d, or press its number.`, ''); this.render(); }
   }
 }
