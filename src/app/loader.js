@@ -25,7 +25,7 @@ export class Loader {
   // steps: the names of the waypoints; from / to: the ends of the line (airport idents)
   begin({ from = '', to = '', steps = [''], solid = false, title = '' } = {}) {
     clearTimeout(this.hideT); this.doneRes?.(); this.doneRes = null;
-    this.steps = steps; this.i = -1; this.cur = 0; this.target = 0; this.done = null;
+    this.steps = steps; this.i = -1; this.cur = 0; this.target = 0; this.done = null; this.lastNow = null;
     this.el.className = 'loader' + (solid ? ' solid' : '');
     this.el.innerHTML = `
       ${solid ? '<div class="ld-brand" aria-hidden="true">Waypoint</div>' : ''}
@@ -68,7 +68,9 @@ export class Loader {
       const t = (now - this.t0) / 1000, i = Math.max(0, this.i);
       this.target = (i + 0.92 * (1 - Math.exp(-t / 3))) / n;
     }
-    this.cur += (this.target - this.cur) * (this.reduce ? 1 : Math.min(1, 0.09 + (this.i >= n ? 0.1 : 0)));
+    // eased by time, not per frame, so a slow frame rate during loading does not hold the bar back
+    const dt = Math.min(1, Math.max(0, (now - (this.lastNow ?? now)) / 1000)); this.lastNow = now;
+    this.cur += (this.target - this.cur) * (this.reduce ? 1 : 1 - Math.exp(-dt * (this.i >= n ? 12 : 5.7)));
     const line = this.el.querySelector('.ld-line');
     if (line) line.style.setProperty('--p', this.cur.toFixed(4));
     if (this.i >= n && this.cur > 0.995) {

@@ -217,6 +217,7 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 /* ------------------------------------------------------------------ HUD */
 .hud { position: absolute; inset: 0; pointer-events: none; }
 .hud > * { pointer-events: auto; }
+#hud > .hud { pointer-events: none; } /* the full-screen layer itself lets drags and the wheel reach the 3D view */
 .hud-pfd { position: absolute; left: 14px; bottom: 14px; width: min(400px, 34vw); aspect-ratio: 1.22; border-radius: 8px; overflow: hidden; border: 2px solid #3b4651; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
 .hud-pfd canvas { width: 100%; height: 100%; display: block; }
 .hud-strip { position: absolute; left: calc(min(400px, 34vw) + 26px); bottom: 14px; right: 340px; display: flex; gap: 18px; align-items: stretch; background: rgba(30, 41, 51, .88); border: 1px solid var(--edge); border-radius: 8px; padding: 10px 14px; font-size: .86rem; backdrop-filter: blur(6px); }
@@ -369,7 +370,6 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .atc .opts { display: grid; gap: 4px; padding: 8px 10px; border-top: 1px solid var(--edge); }
 .atc .opts button { display: flex; gap: 10px; align-items: center; padding: 7px 8px; text-align: left; background: var(--panel-3); border: 1px solid transparent; border-radius: 4px; font-size: .92rem; }
 .atc .opts button:hover { border-color: var(--cyan); }
-.atc .ptt { margin: 0; padding: 0 14px 10px; font-size: .78rem; color: var(--ink-3); }
 
 .map-bases { display: inline-flex; margin-left: 8px; border: 1px solid var(--edge); border-radius: 4px; overflow: hidden; }
 .map-tools .map-bases button { min-width: 0; height: 32px; border: 0; border-radius: 0; border-left: 1px solid var(--edge); font-size: .95rem; }
@@ -721,3 +721,29 @@ body.titled #hud, body.titled #panels, body.titled #cockpit, body.titled #acload
 /* the brand in the flight planner goes back to the title screen */
 .brand.home { cursor: pointer; border: 0; background: none; color: inherit; text-align: left; font: inherit; }
 .brand.home:focus-visible { outline: 2px solid var(--cyan); outline-offset: -6px; }
+
+/* push to talk in the radio panel */
+.atc .ptt { display: flex; align-items: center; gap: 10px; margin: 0; padding: 10px 14px 12px; border-top: 1px solid var(--edge); font-size: .85rem; color: var(--ink-3); }
+.atc .ptt .talk { flex: none; display: inline-flex; align-items: center; gap: 8px; border: 1.5px solid var(--amber); background: transparent; color: var(--amber); font-family: var(--cond); font-weight: 600; font-size: 1rem; padding: 6px 10px; border-radius: 999px; touch-action: none; user-select: none; }
+.atc .ptt .talk:hover { background: rgba(242, 163, 58, .12); }
+.atc .ptt .talk:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
+.atc .ptt-live { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.atc.talking .ptt .talk { background: var(--amber); color: #1d1405; }
+.atc.talking .ptt-live { color: var(--ink); }
+.atc.talking .ptt .talk::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #c0392b; animation: ptt-pulse 1s ease-in-out infinite; }
+@keyframes ptt-pulse { 50% { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .atc.talking .ptt .talk::before { animation: none; } }
+
+/* taxi chart: shown after a taxi clearance, heading-up */
+.taxichart { position: absolute; left: 14px; top: 60px; width: 290px; height: 330px; display: grid; grid-template-rows: auto 1fr auto; background: rgba(20, 29, 37, .94); border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; box-shadow: 0 8px 26px rgba(0,0,0,.4); z-index: 4; }
+.taxichart .tc-head { padding: 8px 40px 7px 12px; display: grid; gap: 1px; border-bottom: 1px solid var(--edge); }
+.taxichart .tc-head b { font-family: var(--cond); font-size: 1.12rem; font-weight: 700; line-height: 1.15; }
+.taxichart .tc-via { font-size: .8rem; color: var(--ink-2); }
+.taxichart canvas { width: 100%; height: 100%; display: block; min-height: 0; }
+.taxichart .tc-next { padding: 7px 12px; font-family: var(--cond); font-size: 1.02rem; font-weight: 600; color: var(--ink); border-top: 1px solid var(--edge); border-left: 3px solid var(--magenta, #e05ae0); }
+.taxichart .tc-next.warn { border-left-color: var(--amber, #f2a33a); color: var(--amber, #f2a33a); }
+.taxichart .tc-tools { position: absolute; right: 8px; bottom: 44px; display: grid; gap: 4px; }
+.taxichart .tc-tools button { width: 28px; height: 28px; background: rgba(30, 41, 51, .92); border: 1px solid var(--edge); border-radius: 4px; font-family: var(--cond); font-weight: 700; font-size: 1rem; }
+.taxichart .close { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; background: transparent; border: 0; font-size: 1.3rem; color: var(--ink-2); }
+.taxichart .close:hover { color: var(--ink); }
+@media (max-width: 720px) { .taxichart { width: 210px; height: 250px; top: 54px; } }

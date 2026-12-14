@@ -18,24 +18,51 @@ export class CameraRig {
     this.tower = null;
     this.flybyPos = null;
     this.cam.frustum.near = 0.15;
+    // look around: drag with the mouse (or a finger), or hold Shift and the arrow keys.
+    // Double-click (or Shift + Home) recentres.
+    this.aim = { yaw: 0, pitch: 0 };            // tower and flyby: where the camera looks, off the aircraft
+    this.spin = { x: 0, y: 0 };                 // drag inertia
+    this.keys = new Set();
     let drag = null;
-    canvas.addEventListener('pointerdown', e => { if (e.button === 0 || e.button === 2) { drag = { x: e.clientX, y: e.clientY }; canvas.setPointerCapture(e.pointerId); } });
-    canvas.addEventListener('pointerup', () => { drag = null; });
+    canvas.style.touchAction = 'none';
+    canvas.addEventListener('pointerdown', e => { if (e.button === 0 || e.button === 2) { drag = { x: e.clientX, y: e.clientY, t: performance.now() }; this.spin.x = this.spin.y = 0; canvas.setPointerCapture(e.pointerId); } });
+    canvas.addEventListener('pointerup', e => {
+      if (drag && performance.now() - drag.t > 60) { this.spin.x = 0; this.spin.y = 0; }
+      drag = null;
+    });
     canvas.addEventListener('contextmenu', e => e.preventDefault());
     canvas.addEventListener('pointermove', e => {
       if (!drag) return;
       const dx = (e.clientX - drag.x) / innerWidth, dy = (e.clientY - drag.y) / innerHeight;
-      drag = { x: e.clientX, y: e.clientY };
-      if (this.mode === 'cockpit') { this.head.yaw = wrapPi(this.head.yaw - dx * 3); this.head.pitch = clamp(this.head.pitch + dy * 2, -70 * DEG, 70 * DEG); }
-      else { this.orbit.yaw = wrapPi(this.orbit.yaw - dx * 5); this.orbit.pitch = clamp(this.orbit.pitch + dy * 3, -10 * DEG, 85 * DEG); }
+      const dt = Math.max(1, performance.now() - drag.t) / 1000;
+      drag = { x: e.clientX, y: e.clientY, t: performance.now() };
+      this.look(dx, dy);
+      // keep a little of the motion going after a quick flick
+      this.spin.x = dx / dt * 0.15; this.spin.y = dy / dt * 0.15;
     });
-    canvas.addEventListener('dblclick', () => { this.head.yaw = 0; this.head.pitch = -8 * DEG; this.orbit.yaw = 0; this.orbit.pitch = 10 * DEG; });
+    canvas.addEventListener('dblclick', () => this.recentre());
+    const LOOK = { ArrowLeft: 1, ArrowRight: 1, ArrowUp: 1, ArrowDown: 1 };
+    addEventListener('keydown', e => {
+      if (!e.shiftKey || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+      if (LOOK[e.code]) { this.keys.add(e.code); e.preventDefault(); e.stopImmediatePropagation(); }
+      else if (e.code === 'Home') { this.recentre(); e.preventDefault(); e.stopImmediatePropagation(); }
+    }, true);
+    addEventListener('keyup', e => { if (LOOK[e.code] && this.keys.delete(e.code)) { e.stopImmediatePropagation(); } }, true);
+    addEventListener('blur', () => this.keys.clear());
     canvas.addEventListener('wheel', e => {
       e.preventDefault();
       if (this.mode === 'cockpit' || this.mode === 'tower') this.fov = clamp(this.fov * (e.deltaY > 0 ? 1.08 : 0.92), 8, 90);
       else this.orbit.dist = clamp(this.orbit.dist * (e.deltaY > 0 ? 1.12 : 0.89), 0.35, 25);
     }, { passive: false });
   }
+  // dx, dy: fractions of the screen dragged
+  look(dx, dy) {
+    if (this.mode === 'cockpit') { this.head.yaw = wrapPi(this.head.yaw - dx * 3); this.head.pitch = clamp(this.head.pitch + dy * 2, -70 * DEG, 70 * DEG); }
+    else if (this.mode === 'chase') { this.orbit.yaw = wrapPi(this.orbit.yaw - dx * 5); this.orbit.pitch = clamp(this.orbit.pitch + dy * 3, -10 * DEG, 85 * DEG); }
+    else { this.aim.yaw = clamp(this.aim.yaw - dx * 2, -1.2, 1.2); this.aim.pitch = clamp(this.aim.pitch + dy * 1.5, -0.8, 0.8); }
+  }
+  recentre() { this.head.yaw = 0; this.head.pitch = -8 * DEG; this.orbit.yaw = 0; this.orbit.pitch = 10 * DEG; this.aim.yaw = this.aim.pitch = 0; this.spin.x = this.spin.y = 0; }
   setMode(m) {
     this.mode = m; this.flybyPos = null;
     if (m === 'cockpit') this.fov = 62; else if (m === 'tower') this.fov = 30; else this.fov = 55;
@@ -47,6 +74,14 @@ export class CameraRig {
   update(dt, st, groundHeightAt, towerFn) {
     const cam = this.cam;
     if (this.mode === 'free') return; // camera left where it is (debugging / screenshots)
+    if (this.keys.size) {
+      const k = this.keys, r = dt * 0.35;
+      this.look(((k.has('ArrowRight') ? 1 : 0) - (k.has('ArrowLeft') ? 1 : 0)) * r, ((k.has('ArrowUp') ? 1 : 0) - (k.has('ArrowDown') ? 1 : 0)) * -r * 0.8);
+    }
+    if (Math.abs(this.spin.x) + Math.abs(this.spin.y) > 1e-3) {
+      this.look(this.spin.x * dt, this.spin.y * dt);
+      const f = Math.exp(-dt * 5); this.spin.x *= f; this.spin.y *= f;
+    }
     cam.frustum.fov = this.fov * DEG;
     const M = modelMatrix(st.lat, st.lon, st.alt, st.q, this.M);
     const toW = (x, y, z) => Cesium.Matrix4.multiplyByPoint(M, new C3(x, -y, -z), new C3());
@@ -107,6 +142,13 @@ export class CameraRig {
     // orthonormalise up
     const right = C3.normalize(C3.cross(dir, upv, new C3()), new C3());
     upv = C3.normalize(C3.cross(right, dir, new C3()), new C3());
+    // tower and flyby: look off the aircraft where dragged
+    if (this.mode !== 'cockpit' && this.mode !== 'chase' && (this.aim.yaw || this.aim.pitch)) {
+      const rot = (v, axis, ang) => Cesium.Matrix3.multiplyByVector(Cesium.Matrix3.fromQuaternion(Cesium.Quaternion.fromAxisAngle(axis, ang)), v, new C3());
+      dir = rot(rot(dir, up, this.aim.yaw), right, this.aim.pitch);
+      const r2 = C3.normalize(C3.cross(dir, up, new C3()), new C3());
+      upv = C3.normalize(C3.cross(r2, dir, new C3()), new C3());
+    }
     cam.setView({ destination: pos, orientation: { direction: dir, up: upv } });
     this.position = pos; this.carto = Cesium.Cartographic.fromCartesian(pos);
   }

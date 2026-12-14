@@ -85,3 +85,14 @@ Scenery Gateway airport data. That data is licensed under the GNU General Public
 version 2 or later. `scripts/build-groundnets.mjs` converts it: it keeps only the airports in
 `public/data/airports.json` and stores the positions in a compact local grid. Airports without
 a network get a generated layout.
+
+`public/data/ap` holds the real pavement, painted markings, taxiway lights and signs of about
+1,700 large and medium airports, converted by `scripts/build-airports.mjs` from the X-Plane
+airport data (`apt.dat`) shipped with FlightGear (GPL, version 2 or later). See
+[public/data/ap/README.md](public/data/ap/README.md).
+
+## Sounds
+
+Engine, cockpit, warning and ambient sounds are recordings from the FlightGear A320 family,
+King Air and Cessna 172P (GPL, version 2), converted to loops by `scripts/fg/sounds.mjs`. The
+authors are listed in [public/sounds/CREDITS.md](public/sounds/CREDITS.md).

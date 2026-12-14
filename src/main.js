@@ -21,6 +21,7 @@ import { HUD } from './app/hud.js';
 import { Audio } from './app/audio.js';
 import { Menu } from './app/menu.js';
 import { buildRoute } from './app/route.js';
+import { autoFuel } from './app/fuel.js';
 import { MapPanel } from './app/mapPanel.js';
 import { worldBaseReady } from './app/worldBase.js';
 import { ATC } from './app/atc.js';
@@ -58,6 +59,7 @@ const rig = new CameraRig(viewer, viewer.canvas);
 let weather = new Weather(S.weather);
 const wxVis = new WeatherVisuals(viewer, weather);
 let mode = 'menu';
+let fuelNote = null, viewHints = 0;
 let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null, glass = null;
 let preview = null, lastSpawn = null;
 window.app = { Cesium, viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), get buildings() { return buildings; }, get vis() { return vis; }, applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
@@ -268,6 +270,8 @@ async function startFlight() {
     const arr = db.activeRunway(dest, w.windDir, w.windKt, spec.L > 30 ? 1800 : 0);
     sim.ap.fp = buildRoute(db, spec, { origin: apt, depRwy: where.air ? null : rwy, dest, arrRwy: arr, cruiseAlt: f.cruiseAlt });
     if (arr) sim.ap.ils = ilsOf(arr);
+    // enough fuel for the trip and the reserves
+    if (!where.air) fuelNote = autoFuel(sim.fm, spec, sim.ap.fp);
   } else if (where.approach) sim.ap.ils = ilsOf(where.approach);
   vis = new AircraftVisual(scene, spec, { shadows: S.map.quality !== 'low', fgLivery: liveryOf(spec)?.id });
   acload.hidden = true; acloadFor = null;
@@ -293,8 +297,9 @@ async function startFlight() {
     else if (type === 'crash') { audio.play('crash'); hud?.showCrash(data.reason, restart, toMenu); }
   });
   mode = 'flying'; visOff = visOffTarget = 0;
-  if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState, terrainH, viewer };
+  if (import.meta.env.DEV) window.__dbg = { vis, sim, renderState, terrainH, viewer, atc, audio, rig, traffic, wxVis };
   loader.end();
+  if (fuelNote) { setTimeout(() => msg(fuelNote), 2500); fuelNote = null; }
   if (where.moved) msg(`Stand ${where.moved.name} is too small for the ${spec.short}: parked at ${where.stand.name} instead.`);
   msg(where.air ? (!sim.ap.hasAP ? `In the air. The ${spec.short} has no autopilot: hand fly it.` : sim.ap.ils ? `On final for runway ${sim.ap.ils.ident}. Shift+A arms the approach, Z engages the autopilot.` : 'In the air. Z engages the autopilot.')
     : where.parked ? (sim.coldDark ? 'Cold and dark. Tab opens the cockpit panels: start with the batteries on the overhead.' : 'At the gate. Release the parking brake (P), add a little throttle and steer with Q and E.')
@@ -319,7 +324,10 @@ function waitTiles(maxMs) {
     check();
   });
 }
+// the first few view changes say how to look around
+function lookHint() { return viewHints++ < 3 ? '. Drag the mouse (or Shift + arrows) to look around, scroll to zoom, double-click to recentre.' : ''; }
 function teardownFlight() {
+  audio.reset();
   vis?.destroy(); vis = null;
   hud = null; $('#hud').innerHTML = '';
   cockpit?.destroy(); cockpit = null;
@@ -333,7 +341,7 @@ function teardownFlight() {
 function restart() { startFlight(); }
 // the title screen is home: after a flight ends, and while one is paused
 function toMenu() { teardownFlight(); mode = 'menu'; menu.hide(); title.show(false); showPreview(); }
-function pauseToMenu() { if (!sim) return; sim.paused = true; mode = 'paused'; menu.hide(); title.show(true); }
+function pauseToMenu() { if (!sim) return; sim.paused = true; audio.suspend(); mode = 'paused'; menu.hide(); title.show(true); }
 function resume() { menu.hide(); title.hide(); mode = 'flying'; if (sim) sim.paused = false; }
 function openPlanner(tab) { title.hide(); if (tab) menu.tab = tab; menu.show(mode === 'paused'); }
 function toTitle() { menu.hide(); title.show(mode === 'paused'); }
@@ -349,8 +357,8 @@ function doAction(act) {
   }
   if (mode !== 'flying' || !sim) return;
   switch (act) {
-    case 'camera': msgOut('View: ' + rig.next()); break;
-    case 'cockpit': case 'chase': case 'tower': case 'flyby': rig.setMode(act); break;
+    case 'camera': msgOut('View: ' + rig.next() + lookHint()); break;
+    case 'cockpit': case 'chase': case 'tower': case 'flyby': rig.setMode(act); if (viewHints < 2) msgOut('View: ' + act + lookHint()); break;
     case 'hud': S.ui.hud = S.ui.hud === false; hud.setVisible(S.ui.hud); msgOut(S.ui.hud ? 'HUD on' : 'HUD hidden. H or the HUD button brings it back.'); saveSettings(S); break;
     case 'pause': sim.paused = !sim.paused; msgOut(sim.paused ? 'Paused' : 'Resumed'); break;
     case 'map': mapPanel?.toggle(); break;
@@ -402,7 +410,7 @@ scene.preUpdate.addEventListener(() => {
   hud?.setActive('atc', atc?.open); hud?.setActive('map', mapPanel?.open); hud?.setActive('panel', cockpit?.visible);
   cockpit?.update(dt);
   mapPanel?.update(dt);
-  audio.update(sim, inside);
+  audio.update(sim, { inside, lat: c.latitude, lon: c.longitude, h: c.height, heading: viewer.camera.heading, pitch: viewer.camera.pitch, me: { lat: st.lat, lon: st.lon, h: st.alt } }, traffic?.soundList(), sim.paused ? 0 : dt);
   autoTune(dt);
 });
 // The flight model stands on the sampled elevation data, but the ground you see is Cesium's rendered
