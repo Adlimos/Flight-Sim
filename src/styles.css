@@ -34,34 +34,44 @@ button { cursor: pointer; }
 .credits a { color: inherit; }
 #hud, #panels, #ui, #cockpit { position: fixed; inset: 0; pointer-events: none; }
 #hud > *, #panels > *, #ui > *, #cockpit > * { pointer-events: auto; }
-/* loading screen: the load drawn as a flight along a route (src/app/loader.js) */
-#loading { position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
+/* loading screen (src/app/loader.js): a plain card for short loads; over a live scene for the
+   first load and every flight load (src/app/loadScene.js) */
+#loading { --p: 0; position: fixed; inset: 0; z-index: 50; display: grid; place-items: center; padding: 24px;
   background: radial-gradient(80% 70% at 50% 55%, rgba(16, 23, 30, .7), rgba(16, 23, 30, .92)); backdrop-filter: blur(3px); transition: opacity .38s ease; }
 #loading[hidden] { display: none; }
 #loading.solid { background: radial-gradient(90% 80% at 50% 60%, #22303c 0, #141c24 70%); backdrop-filter: none; }
+#loading.scened { background: #06090d; backdrop-filter: none; place-items: end start; padding: clamp(22px, 6vh, 64px) clamp(22px, 6vw, 96px); }
 #loading.out { opacity: 0; }
-.ld-brand { position: absolute; left: clamp(22px, 6vw, 96px); top: clamp(20px, 6vh, 64px); font-family: var(--cond); font-weight: 700; font-size: 2.1rem; color: var(--ink); }
-.ld { width: min(760px, 100%); }
-.ld-title { margin: 0 0 4px; font-family: var(--cond); font-weight: 600; font-size: 1.05rem; color: var(--ink-3); }
-.ld-step { margin: 0 0 34px; font-family: var(--cond); font-weight: 600; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.05; color: var(--ink); min-height: 1.05em; }
-.ld-track { display: flex; align-items: center; gap: 18px; }
-.ld-end { font-family: var(--cond); font-weight: 700; font-size: 1.5rem; letter-spacing: .03em; min-width: 3ch; }
-.ld-end:empty { display: none; }
-.ld-line { --p: 0; position: relative; flex: 1; height: 3px; }
-.ld-rest { position: absolute; inset: 0; background: repeating-linear-gradient(90deg, var(--edge) 0 10px, transparent 10px 18px); }
-.ld-done { position: absolute; left: 0; top: 0; bottom: 0; width: calc(var(--p) * 100%); background: var(--magenta); box-shadow: 0 0 12px rgba(224, 90, 224, .5); }
-.ld-line::before { content: ""; position: absolute; left: -7px; top: -5.5px; width: 14px; height: 14px; border-radius: 50%; background: var(--magenta); }
-.ld-wpt { position: absolute; top: 1.5px; transform: translate(-50%, -50%); }
-.ld-wpt i { display: block; width: 14px; height: 14px; border-radius: 50%; background: #141c24; border: 2.5px solid var(--edge); transition: border-color .3s, background .3s; }
-.ld-wpt em { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); white-space: nowrap; font-style: normal; font-family: var(--cond); font-weight: 600; font-size: .95rem; color: var(--ink-3); transition: color .3s; }
-.ld-wpt.past i { border-color: var(--magenta); background: var(--magenta); }
-.ld-wpt.now i { border-color: var(--magenta); }
-.ld-wpt.now em, .ld-wpt.past em { color: var(--ink); }
-.ld-plane { position: absolute; top: 1.5px; left: calc(var(--p) * 100%); width: 30px; height: 30px; transform: translate(-50%, -50%); }
-.ld-plane svg { width: 100%; height: 100%; display: block; fill: var(--ink); filter: drop-shadow(0 2px 3px rgba(0,0,0,.6)); }
-.ld-tip { margin: 64px 0 0; color: var(--ink-2); font-size: .95rem; line-height: 1.5; max-width: 60ch; }
+.ld-scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+/* a shade under the text, so it reads over the brightest lights */
+#loading.scened::after { content: ""; position: absolute; inset: 0; pointer-events: none; background: radial-gradient(55% 60% at 0% 100%, rgba(4, 7, 11, .62), transparent 75%); }
+.scened .ld, .scened .ld-read, .scened .ld-brand, .scened .ld-bar { z-index: 1; }
+.ld-brand { position: absolute; left: clamp(22px, 6vw, 96px); top: clamp(20px, 6vh, 64px); font-family: var(--cond); font-weight: 700; font-size: 2.1rem; color: var(--ink); text-shadow: 0 2px 12px rgba(0,0,0,.6); }
+.ld { position: relative; width: min(760px, 100%); }
+.scened .ld { width: min(460px, 100%); text-shadow: 0 1px 8px rgba(0,0,0,.75); }
+.ld-title { margin: 0 0 4px; font-family: var(--cond); font-weight: 600; font-size: 1.05rem; color: var(--ink-2); }
+.ld-route { display: flex; align-items: center; gap: 12px; margin: 0 0 10px; font-family: var(--cond); font-weight: 700; font-size: 1.5rem; letter-spacing: .03em; }
+.ld-route i { width: 64px; height: 2px; background: repeating-linear-gradient(90deg, var(--magenta) 0 8px, transparent 8px 13px); }
+.ld-step { margin: 0 0 22px; font-family: var(--cond); font-weight: 600; font-size: clamp(1.8rem, 4vw, 2.6rem); line-height: 1.05; color: var(--ink); min-height: 1.05em; }
+/* the steps as a checklist: item, dotted leader, state */
+.ld-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-family: var(--cond); font-size: 1.05rem; max-width: 340px; }
+.ld-list li { display: flex; align-items: baseline; gap: 8px; color: var(--ink-3); transition: color .3s; }
+.ld-list i { flex: 1; border-bottom: 2px dotted currentColor; opacity: .45; transform: translateY(-4px); }
+.ld-list em { font-style: normal; font-weight: 600; min-width: 4.2em; text-align: right; }
+.ld-list li.now { color: var(--ink); }
+.ld-list li.now em { color: var(--cyan); }
+.ld-list li.past { color: var(--ink-2); }
+.ld-list li.past em { color: var(--green); }
+.ld-tip { margin: 34px 0 0; color: var(--ink-2); font-size: .95rem; line-height: 1.5; max-width: 60ch; }
 .ld-tip span { font-family: var(--cond); font-weight: 700; color: var(--cyan); margin-right: 6px; }
-@media (max-width: 640px) { .ld-wpt em { display: none; } .ld-tip { margin-top: 40px; } }
+/* distance and height (or speed) in the corner, like a head-up display */
+.ld-read { position: absolute; right: clamp(22px, 6vw, 96px); bottom: clamp(22px, 6vh, 64px); display: grid; justify-items: end; gap: 4px; font-family: var(--cond); color: var(--green); text-shadow: 0 0 10px rgba(79, 220, 107, .45); }
+.ld-read div { display: flex; align-items: baseline; gap: 8px; }
+.ld-read b { font-weight: 600; font-size: clamp(2rem, 4.5vw, 3.2rem); line-height: 1; font-variant-numeric: tabular-nums; }
+.ld-read span { font-size: 1rem; color: rgba(150, 240, 170, .8); }
+.ld-bar { position: absolute; left: 0; bottom: 0; height: 3px; width: calc(var(--p) * 100%); background: var(--magenta); box-shadow: 0 0 12px rgba(224, 90, 224, .6); }
+@media (max-width: 640px) { .ld-read { top: clamp(20px, 6vh, 64px); bottom: auto; } .ld-read b { font-size: 1.8rem; } .ld-tip { margin-top: 24px; } }
+@media (prefers-reduced-motion: reduce) { .ld-list li { transition: none; } }
 .spinner { width: 46px; height: 46px; border-radius: 50%; border: 3px solid var(--edge); border-top-color: var(--magenta); animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
 /* hangar: shown over the preview while the chosen aircraft's model loads */

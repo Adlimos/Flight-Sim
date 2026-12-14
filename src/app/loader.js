@@ -1,6 +1,8 @@
-// Loading screen: the load drawn as a flight from one end of a route to the other. Each step is
-// a waypoint on the line; the aircraft creeps towards the next one while a step runs, so the
-// screen keeps moving even when a step takes a while.
+// Loading screen. The first load and every flight load play a scene behind it (src/app/loadScene.js):
+// a night approach that touches down as the load finishes, or a takeoff roll that lifts off. The
+// steps are a checklist; the eye creeps along the flight path while a step runs, so the screen
+// keeps moving even when a step takes a while. Short loads (switching the map) get a plain card.
+import { LoadScene } from './loadScene.js';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TIPS = [
   'T opens the radio. Ask ground for taxi, then tower for takeoff.',
@@ -13,7 +15,6 @@ const TIPS = [
   'A destination builds a route through real VORs, ending on the final approach.',
   'Esc pauses the flight and takes you to the title screen.',
 ];
-const PLANE = '<svg viewBox="-12 -12 24 24" aria-hidden="true"><path d="M11 0 L7 -1.2 L1.5 -1.4 L-3 -10 L-5.5 -10 L-3.2 -1.5 L-8 -1.3 L-10 -4.5 L-11.5 -4.5 L-10.6 0 L-11.5 4.5 L-10 4.5 L-8 1.3 L-3.2 1.5 L-5.5 10 L-3 10 L1.5 1.4 L7 1.2 Z"/></svg>';
 
 export class Loader {
   constructor(el) {
@@ -23,29 +24,28 @@ export class Loader {
     this.frame = this.frame.bind(this);
   }
   // steps: the names of the waypoints; from / to: the ends of the line (airport idents)
-  begin({ from = '', to = '', steps = [''], solid = false, title = '' } = {}) {
+  begin({ from = '', to = '', steps = [''], solid = false, title = '', scene = null } = {}) {
     clearTimeout(this.hideT); this.doneRes?.(); this.doneRes = null;
     this.steps = steps; this.i = -1; this.cur = 0; this.target = 0; this.done = null; this.lastNow = null;
-    this.el.className = 'loader' + (solid ? ' solid' : '');
+    this.scene?.destroy(); this.scene = null; this.readKey = '';
+    this.el.className = 'loader' + (solid ? ' solid' : '') + (scene ? ' scened' : '');
+    const route = from || to ? `<p class="ld-route"><b>${esc(from)}</b>${to ? `<i></i><b>${esc(to)}</b>` : ''}</p>` : '';
     this.el.innerHTML = `
+      ${scene ? '<canvas class="ld-scene" aria-hidden="true"></canvas>' : ''}
       ${solid ? '<div class="ld-brand" aria-hidden="true">Waypoint</div>' : ''}
-      <div class="ld" role="status" aria-live="polite">
+      <div class="ld">
         ${title ? `<p class="ld-title">${esc(title)}</p>` : ''}
-        <p class="ld-step"></p>
-        <div class="ld-track">
-          <b class="ld-end">${esc(from)}</b>
-          <div class="ld-line">
-            <div class="ld-rest"></div><div class="ld-done"></div>
-            ${steps.map((s, k) => `<span class="ld-wpt" style="left:${((k + 1) / steps.length * 100).toFixed(2)}%"><i></i><em>${esc(s)}</em></span>`).join('')}
-            <span class="ld-plane">${PLANE}</span>
-          </div>
-          <b class="ld-end">${esc(to)}</b>
-        </div>
+        ${route}
+        <p class="ld-step" role="status" aria-live="polite"></p>
+        ${steps.length > 1 ? `<ol class="ld-list">${steps.map(s => `<li><span>${esc(s)}</span><i></i><em></em></li>`).join('')}</ol>` : ''}
         <p class="ld-tip"><span>Tip</span> ${esc(TIPS[this.tip++ % TIPS.length])}</p>
-      </div>`;
+      </div>
+      ${scene ? '<div class="ld-read" aria-hidden="true"><div><b></b><span></span></div><div><b></b><span></span></div></div>' : ''}
+      <div class="ld-bar"></div>`;
     this.el.hidden = false;
     this.el.classList.remove('out');
-    this.t0 = performance.now();
+    if (scene) { try { this.scene = new LoadScene(this.el.querySelector('.ld-scene'), scene); } catch { this.scene = null; } }
+    this.t0 = performance.now(); this.tStart = this.t0;
     cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.frame);
   }
   // step i (0-based) is running; text says what is loading
@@ -53,7 +53,10 @@ export class Loader {
     if (!this.steps) this.begin();
     this.i = Math.min(i, this.steps.length - 1); this.t0 = performance.now();
     this.el.querySelector('.ld-step').textContent = text || this.steps[this.i];
-    this.el.querySelectorAll('.ld-wpt').forEach((w, k) => { w.classList.toggle('past', k < this.i); w.classList.toggle('now', k === this.i); });
+    this.el.querySelectorAll('.ld-list li').forEach((w, k) => {
+      w.className = k < this.i ? 'past' : k === this.i ? 'now' : '';
+      w.querySelector('em').textContent = k < this.i ? 'done' : k === this.i ? 'loading' : '';
+    });
   }
   // fly to the end of the line, then fade out
   end() {
@@ -71,13 +74,24 @@ export class Loader {
     // eased by time, not per frame, so a slow frame rate during loading does not hold the bar back
     const dt = Math.min(1, Math.max(0, (now - (this.lastNow ?? now)) / 1000)); this.lastNow = now;
     this.cur += (this.target - this.cur) * (this.reduce ? 1 : 1 - Math.exp(-dt * (this.i >= n ? 12 : 5.7)));
-    const line = this.el.querySelector('.ld-line');
-    if (line) line.style.setProperty('--p', this.cur.toFixed(4));
+    this.el.style.setProperty('--p', this.cur.toFixed(4));
+    if (this.scene) this.readouts(this.scene.draw(this.cur, (now - this.tStart) / 1000, this.reduce));
     if (this.i >= n && this.cur > 0.995) {
       this.el.classList.add('out');
-      this.hideT = setTimeout(() => { this.el.hidden = true; this.steps = null; this.doneRes?.(); this.done = null; }, this.reduce ? 0 : 380);
+      this.el.querySelectorAll('.ld-list li').forEach(w => { w.className = 'past'; w.querySelector('em').textContent = 'done'; });
+      this.hideT = setTimeout(() => { this.el.hidden = true; this.steps = null; this.scene?.destroy(); this.scene = null; this.doneRes?.(); this.done = null; }, this.reduce ? 0 : 380);
       return;
     }
     this.raf = requestAnimationFrame(this.frame);
+  }
+  // the numbers in the corner: distance and height on the approach, speed on the takeoff roll
+  readouts(cam) {
+    if (!cam) return;
+    let v;
+    if (cam.kt !== undefined) v = cam.rot > 0 ? [['Rotate', ''], [String(cam.kt), 'knots']] : [[String(cam.kt), 'knots'], ['', '']];
+    else if (cam.nm < 0.005) v = cam.ft < 4 ? [['Touchdown', ''], ['', '']] : [[String(Math.round(cam.ft)), 'feet'], ['', '']];
+    else v = [[cam.nm.toFixed(1), 'nm to the runway'], [Math.round(cam.ft / 10) * 10 + '', 'feet']];
+    const key = JSON.stringify(v); if (key === this.readKey) return; this.readKey = key;
+    this.el.querySelectorAll('.ld-read div').forEach((d, i) => { d.querySelector('b').textContent = v[i][0] ? Number.isFinite(+v[i][0]) ? (+v[i][0]).toLocaleString('en-US', { maximumFractionDigits: 1, minimumFractionDigits: v[i][0].includes('.') ? 1 : 0 }) : v[i][0] : ''; d.querySelector('span').textContent = v[i][1]; });
   }
 }

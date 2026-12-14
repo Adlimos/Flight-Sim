@@ -39,12 +39,11 @@ import { sunElevation } from './app/sun.js';
 
 const S = loadSettings();
 const $ = s => document.querySelector(s);
-const loader = new Loader($('#loading'));
+const loader = window.__boot?.loader || new Loader($('#loading')); // boot.js starts it
 // a one-step load (switching the map); '' ends it
 const setLoading = t => { if (!t) { loader.end(); return; } loader.begin({ steps: [t] }); loader.step(0, t); };
 
-loader.begin({ solid: true, steps: ['Globe', 'Airports', 'Hangar'] });
-loader.step(0, 'Loading the globe');
+if (!window.__boot) { loader.begin({ solid: true, scene: 'approach', steps: ['Globe', 'Airports', 'Hangar'] }); loader.step(0, 'Loading the globe'); }
 await Promise.all([initCustomModels(), loadLiveries()]);
 // the livery chosen for an aircraft (the first is the one its model already has)
 const liveryOf = spec => customModelInfo(spec.id)?.shipped ? (liveryById(spec.id, S.flight.liveries?.[spec.id]) || liveriesFor(spec.id)[0] || null) : null;
@@ -219,7 +218,7 @@ async function startFlight() {
   const spec = byId(S.flight.aircraft);
   const apt = db.get(S.flight.airport) || db.get('KSFO');
   const destApt = S.flight.dest && S.flight.dest !== apt.ident ? db.get(S.flight.dest) : null, lv = liveryOf(spec);
-  loader.begin({ from: apt.ident, to: destApt?.ident || '', title: spec.name + (lv ? ` \u00b7 ${lv.name}` : ''), steps: ['Airport', 'Scenery', 'Aircraft', 'Systems'] });
+  loader.begin({ from: apt.ident, to: destApt?.ident || '', title: spec.name + (lv ? ` \u00b7 ${lv.name}` : ''), steps: ['Airport', 'Scenery', 'Aircraft', 'Systems'], scene: 'takeoff' });
   loader.step(0, `Preparing ${apt.name}`);
   airports.pin(apt.ident);
   weather = new Weather(S.weather);
