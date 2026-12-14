@@ -2,6 +2,7 @@
 // temperature and pressure. Produces the wind vector the flight model flies through and
 // drives the visual effects (fog post-process, cloud billboards, rain/snow).
 import * as Cesium from 'cesium';
+import { CloudLayers } from '../world/cloudLayer.js';
 import { DEG, FT, KT, clamp, rng, fromLocal, toLocal } from '../sim/math.js';
 
 export const PRESETS = {
@@ -164,6 +165,8 @@ export class WeatherVisuals {
     // billboard puff clouds: a soft sprite drawn once, many camera-facing puffs per cloud
     this.clouds = this.scene.primitives.add(new Cesium.BillboardCollection({ blendOption: Cesium.BlendOption.TRANSLUCENT }));
     this.puff = puffSprite().toDataURL();
+    // cloud layers: procedural sheets (the puffs above are no longer drawn)
+    this.layers = new CloudLayers(this.scene);
     this.cells = new Map();
     this.cellSize = 6000;
     this.flash = 0;
@@ -221,7 +224,8 @@ export class WeatherVisuals {
       if (Math.random() < dt * 0.05) this.flash = 1;
       if (this.flash > 0) { const f = this.flash; this.fogU.fogColor = new Cesium.Cartesian3(0.7 + f * 0.3, 0.72 + f * 0.3, 0.8 + f * 0.2); }
     }
-    this.updateClouds(camLat, camLon, groundM, day);
+    const storm = c.precip === 'storm';
+    this.layers.update(dt, c.clouds, { lat: camLat, lon: camLon, altM: camAltM }, { light: Math.min(1, 0.16 + 0.9 * day) * (storm ? 0.75 : 1), sunAz: this.sunAz ?? 2.4, windDir: c.windDir, windKt: c.windKt, storm });
   }
   updateClouds(lat, lon, groundM, day) {
     const c = this.w.cfg, S = this.cellSize;
@@ -278,6 +282,7 @@ export class WeatherVisuals {
     const st = this.scene.postProcessStages;
     st.remove(this.fog); st.remove(this.precip);
     this.scene.primitives.remove(this.clouds);
+    this.layers.destroy();
   }
 }
 
