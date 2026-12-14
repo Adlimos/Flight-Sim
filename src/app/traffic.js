@@ -38,6 +38,13 @@ export class Traffic {
     sim.trafficList = () => this.list();
   }
   attachATC(atc) { this.atc = atc; }
+  // for the sound: every AI aircraft with where it is and what its engines are doing
+  soundList() {
+    return this.list_.filter(a => a.renderH != null).map(a => {
+      const [lat, lon] = this.geo(a), e = a.spec.engines;
+      return { key: a, lat, lon, h: a.renderH, hdg: a.hdg, state: a.state, engines: !!a.engines, v: a.v || 0, alt: a.alt, type: e?.type || 'jet', count: e?.count || 2, size: a.spec.L };
+    });
+  }
   list() { return this.list_.map(a => { const [lat, lon] = this.geo(a); return { lat, lon, hdg: a.hdg, callsign: a.callsign, alt: a.alt / FT, state: a.state }; }); }
   destroy() { for (const a of this.list_) a.vis.destroy(); this.list_ = []; }
 
@@ -355,6 +362,7 @@ export class Traffic {
     const gh = this.terrainH(lat, lon) ?? this.home.elev * FT + this.sim.geoid;
     const ground = a.alt < 0.5 && !['final', 'landing'].includes(a.state);
     const alt = gh + (ground ? a.rest.d : a.rest.d + a.alt);
+    a.renderH = alt;
     const moving = a.state !== 'parked';
     for (const pr of a.props) { pr.rpm = a.engines ? (a.v > 20 ? 2000 : 1100) : 0; pr.angle = (pr.angle + pr.rpm / 60 * 2 * Math.PI * dt) % (2 * Math.PI); }
     const air = a.alt > 3;
