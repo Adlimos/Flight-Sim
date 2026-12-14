@@ -4,6 +4,7 @@
 import * as Cesium from 'cesium';
 import { buildLayout, rectCorners } from './airportLayout.js';
 import { groundnetIndex, loadGroundnet, buildLayoutGN } from './groundnet.js';
+import { surfaceIndex, loadSurface, offsetLine, dashes, along, strokesFor, LIGHTS, PAVEMENT, signCanvas } from './airportSurface.js';
 import { glbBasePath } from '../models/glb.js';
 import { buildAirportGLB } from './airportModels.js';
 import { DEG, FT, distance, rng } from '../sim/math.js';
@@ -11,6 +12,8 @@ import { DEG, FT, distance, rng } from '../sim/math.js';
 const C = Cesium.Color;
 // a ground corridor instance, or null where Cesium cannot work out its extent (doubling back,
 // repeated points): one bad instance stops the renderer for the whole batch
+const DETAIL_KM = 14; // real airport surfaces are drawn within this range
+
 function corridorInstance(positions, width, color, corner) {
   const opts = { positions, width, ...(corner ? { cornerType: corner } : {}) };
   try {
@@ -119,6 +122,7 @@ export class AirportRenderer {
     this.pinned = new Set();
     this.lastCheck = 0;
     this.gn = new Map(); // ident -> ground network data, or null where there is none
+    this.surf = new Map(); // ident -> real pavements, paint and signs, or null
     groundnetIndex().then(i => { this.gnIndex = i; });
   }
   // The airport's ground layout: its real gates and taxiways where a ground network exists, else a
@@ -135,7 +139,10 @@ export class AirportRenderer {
   async prepare(apt) {
     if (!apt) return null;
     this.gnIndex ??= await groundnetIndex();
-    if (!this.gn.has(apt.ident)) this.gn.set(apt.ident, this.gnIndex.has(apt.ident) ? await loadGroundnet(apt.ident) : null);
+    if (!this.gn.has(apt.ident)) {
+      const [gn, surf] = await Promise.all([this.gnIndex.has(apt.ident) ? loadGroundnet(apt.ident) : null, loadSurface(apt.ident).catch(() => null)]);
+      this.surf.set(apt.ident, surf); this.gn.set(apt.ident, gn);
+    }
     return this.layout(apt);
   }
   hasRealLayout(apt) { return !!this.gnIndex?.has(apt.ident); }
@@ -152,6 +159,14 @@ export class AirportRenderer {
       const want = new Set(near.map(a => a.ident));
       for (const [id, v] of this.loaded) if (!want.has(id) && distance(lat, lon, v.apt.lat, v.apt.lon) > this.radius * 1.4) this.unload(id);
       // fetch the real layout first; the airport is drawn on the next check once it is in
+      // the real pavement and paint only near the aircraft (each airport's set costs a few stencil
+      // passes a frame); farther airports keep the light generated surface until we get close
+      this.pos = [lat, lon];
+      for (const [id, v] of this.loaded) {
+        if (!this.surf.get(id)) continue;
+        const d = distance(lat, lon, v.apt.lat, v.apt.lon);
+        if (v.detail ? d > DETAIL_KM * 1300 : d < DETAIL_KM * 1000) this.unload(id);
+      }
       for (const a of near) if (!this.loaded.has(a.ident)) { if (this.gnIndex && !this.gnIndex.has(a.ident) || this.gn.has(a.ident)) this.load(a); else this.prepare(a); }
     }
     this.animateLights(now, camPos);
@@ -169,10 +184,13 @@ export class AirportRenderer {
     const rec = { apt, ds, lights, layout: L, papi: [], flash: [], dayDim: [] };
     this.loaded.set(apt.ident, rec);
 
-    // aprons
-    for (const a of L.aprons) E.add({ polygon: { hierarchy: pos(rectCorners(a.rect)), material: COL.apron, zIndex: 0, classificationType: Cesium.ClassificationType.TERRAIN } });
+    const S = this.pos && distance(this.pos[0], this.pos[1], apt.lat, apt.lon) < DETAIL_KM * 1000 ? this.surf.get(apt.ident) : null;
+    rec.detail = !!S;
+    // aprons (the real pavement replaces them)
+    if (!S) for (const a of L.aprons) E.add({ polygon: { hierarchy: pos(rectCorners(a.rect)), material: COL.apron, zIndex: 0, classificationType: Cesium.ClassificationType.TERRAIN } });
     // taxiways. Real networks: yellow centrelines only, batched (the imagery shows the real pavement)
-    if (L.gn) {
+    if (S) this.drawSurface(rec, S, pos);
+    else if (L.gn) {
       const yel = Cesium.ColorGeometryInstanceAttribute.fromColor(COL.yellow);
       // drop repeated points: a zero-length corridor stops the renderer
       const clean = pts => pts.filter((q, k) => !k || Math.hypot(q[0] - pts[k - 1][0], q[1] - pts[k - 1][1]) > 0.5);
@@ -206,8 +224,8 @@ export class AirportRenderer {
       rec.paint ??= [];
       rec.paint.push(inst);
     }
-    // hold-short markings + stand lead-in lines
-    for (const h of L.holds) {
+    // hold-short markings + stand lead-in lines (the real paint has its own hold lines)
+    if (!S) for (const h of L.holds) {
       const n = h.dir, u = [n[1], -n[0]];
       const w = (L.size === 0 ? 23 : 18) / 2 + 2;
       for (const off of [0, 1.2, 3.2, 4.4]) {
@@ -223,7 +241,8 @@ export class AirportRenderer {
         const stop = s.stop, f = [Math.sin(s.hdg), Math.cos(s.hdg)], l = [-f[1], f[0]];
         const P = (fw, lat) => [stop[0] + f[0] * fw + l[0] * lat, stop[1] + f[1] * fw + l[1] * lat];
         const depth = Math.max(8, Math.min(60, Math.hypot(s.lead[0] - stop[0], s.lead[1] - stop[1])));
-        inst.push(corridorInstance(pos([P(-depth, 0), stop]), 0.45, yel), corridorInstance(pos([P(0, -3), P(0, 3)]), 0.9, yel));
+        if (!S) inst.push(corridorInstance(pos([P(-depth, 0), stop]), 0.45, yel));
+        inst.push(corridorInstance(pos([P(0, -3), P(0, 3)]), 0.9, yel));
       }
       const ok = inst.filter(Boolean);
       if (ok.length) (rec.paint ??= []).push(ok);
@@ -240,14 +259,68 @@ export class AirportRenderer {
     if (!L.gn) this.loadModels(rec);
     // paint goes on top of the entity ground geometry: add once those are ready
     const addPaint = () => {
-      for (const inst of rec.paint || []) {
+      if (rec.dead) return;
+      for (const inst of [rec.paintUnder || [], (rec.paint || []).flat()]) {
         if (!inst.length) continue; // an empty batch has no extent and stops the renderer
         const prim = new Cesium.GroundPrimitive({ geometryInstances: inst, appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }), classificationType: Cesium.ClassificationType.TERRAIN, asynchronous: true });
         (rec.prims ??= []).push(this.scene.groundPrimitives.add(prim));
       }
+      rec.paint = rec.paintUnder = null;
     };
     setTimeout(addPaint, 400);
     this.buildLights(rec);
+  }
+
+  // real pavement (in the data's order, so later areas lie on top), then its paint, then the signs
+  drawSurface(rec, S, pos) {
+    const R = rng(rec.apt.ident.split('').reduce((a, c) => a * 31 + c.charCodeAt(0), 7) >>> 0);
+    const pave = [];
+    for (const pv of S.pavements) {
+      const css = PAVEMENT[pv.surface]; if (!css) continue;
+      const v = 1 + (R() - 0.5) * 0.07, b = C.fromCssColorString(css);
+      const color = Cesium.ColorGeometryInstanceAttribute.fromColor(new C(b.red * v, b.green * v, b.blue * v, 1));
+      const [outer, ...holes] = pv.rings;
+      const geometry = new Cesium.PolygonGeometry({ polygonHierarchy: new Cesium.PolygonHierarchy(pos(outer), holes.map(h => new Cesium.PolygonHierarchy(pos(h)))) });
+      // a polygon Cesium cannot triangulate would stop the whole batch: test each one first
+      try { if (!Cesium.PolygonGeometry.createGeometry(geometry)) continue; } catch { continue; }
+      pave.push(new Cesium.GeometryInstance({ geometry, attributes: { color } }));
+    }
+    // one primitive for all of it: every ground primitive costs a stencil pass
+    if (pave.length) {
+      const prim = new Cesium.GroundPrimitive({ geometryInstances: pave, appearance: new Cesium.PerInstanceColorAppearance({ flat: true, translucent: false }), classificationType: Cesium.ClassificationType.TERRAIN, asynchronous: true });
+      (rec.prims ??= []).push(this.scene.groundPrimitives.add(prim));
+    }
+    // paint: black borders under the yellow, then the yellow and white lines
+    const col = { yellow: Cesium.ColorGeometryInstanceAttribute.fromColor(C.fromCssColorString('#e3b830')), white: Cesium.ColorGeometryInstanceAttribute.fromColor(C.fromCssColorString('#ecebe6')), black: Cesium.ColorGeometryInstanceAttribute.fromColor(C.fromCssColorString('#16181a')) };
+    const out = { black: [], yellow: [], white: [] };
+    for (const ln of S.lines) {
+      const st = strokesFor(ln.line); if (!st) continue;
+      for (const [off, w, on, gap] of st.s) {
+        const base = offsetLine(ln.pts, off);
+        const parts = on ? dashes(base, on, gap) : [base];
+        for (const p of parts) {
+          const inst = corridorInstance(pos(p), w, col[st.color]); if (inst) out[st.color].push(inst);
+        }
+      }
+      if (st.border) {
+        const span = Math.max(...st.s.map(([o, w]) => Math.abs(o) + w / 2)) * 2 + 0.35;
+        const inst = corridorInstance(pos(ln.pts), span, col.black); if (inst) out.black.push(inst);
+      }
+    }
+    // the black borders in one batch under everything else; the rest of the airport's paint goes in a
+    // single batch above them (see addPaint)
+    rec.paintUnder = out.black;
+    (rec.paint ??= []).push(out.yellow, out.white);
+    // taxiway signs
+    if (S.signs.length) {
+      const B = rec.signs = this.scene.primitives.add(new Cesium.BillboardCollection({ scene: this.scene }));
+      const P = rec.layout.P;
+      for (const sg of S.signs) {
+        const cv = signCanvas(sg.text); if (!cv.width) continue;
+        const [la, lo] = P.toGeo(...sg.p), h = 1.0;
+        B.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 0.9), image: cv, width: h * cv.width / cv.height, height: h, sizeInMeters: true, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, verticalOrigin: Cesium.VerticalOrigin.BOTTOM, distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 1200) });
+      }
+    }
   }
 
   async loadModels(rec) {
@@ -280,6 +353,16 @@ export class AirportRenderer {
 
   buildLights(rec) {
     const L = rec.layout, P = L.P, B = rec.lights;
+    const S = rec.detail ? this.surf.get(rec.apt.ident) : null;
+    if (S) for (const ln of S.lines) {
+      const spec = LIGHTS[ln.light]; if (!spec) continue;
+      const [c1, step, c2] = spec, A = C.fromCssColorString(c1), Bc = c2 ? C.fromCssColorString(c2) : A;
+      along(ln.pts, step).forEach((q, k) => {
+        const [la, lo] = P.toGeo(...q), col = k % 2 ? Bc : A;
+        const b = B.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 0.35), image: SPRITE, color: col, width: 4.5, height: 4.5, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, scaleByDistance: new Cesium.NearFarScalar(100, 1.5, 6000, 0.35), distanceDisplayCondition: new Cesium.DistanceDisplayCondition(0, 9000) });
+        b._base = col.clone(); b._kind = 'taxi';
+      });
+    }
     const add = (x, y, color, size = 7, kind = 'edge') => {
       const [la, lo] = P.toGeo(x, y);
       const b = B.add({ position: Cesium.Cartesian3.fromRadians(lo, la, 0.6), image: SPRITE, color, width: size, height: size, heightReference: Cesium.HeightReference.RELATIVE_TO_GROUND, scaleByDistance: new Cesium.NearFarScalar(150, 1.6, 12000, 0.45), disableDepthTestDistance: 0 });
@@ -381,6 +464,7 @@ export class AirportRenderer {
     this.viewer.dataSources.remove(r.ds, true);
     for (const p of r.prims || []) this.scene.groundPrimitives.remove(p);
     this.scene.primitives.remove(r.lights);
+    if (r.signs) this.scene.primitives.remove(r.signs);
     r.dead = true;
     if (r.model) this.scene.primitives.remove(r.model);
     this.loaded.delete(id);
