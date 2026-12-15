@@ -110,7 +110,7 @@ export class Traffic {
   add({ state, stand, L, spec }) {
     spec ||= this.pickType(L);
     const cs = this.callsign(spec, stand);
-    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, fgLivery: cs.fgLivery, texW: 2048, minimumPixelSize: 4 });
+    const vis = new AircraftVisual(this.viewer.scene, spec, { livery: cs.airline ? { ...cs.airline.livery, title: cs.airline.name.toUpperCase() } : undefined, fgLivery: cs.fgLivery, texW: 1024, minimumPixelSize: 4, lod: true });
     const a = {
       spec, vis, L, state, ...cs, rest: restAttitude(spec),
       p: stand ? [...standPose(stand, spec).p] : [0, 0], hdg: stand ? stand.hdg : 0, v: 0, alt: 0, vs: 0, pitch: 0, roll: 0,
@@ -355,15 +355,30 @@ export class Traffic {
     if (a.alt <= 0.01 && a.state !== 'climb' && a.state !== 'final' && a.state !== 'landing' && a.state !== 'takeoff') { a.pitch = a.rest.pitch; a.roll = 0; }
     if (a.state === 'takeoff' && a.alt <= 0.01) a.pitch = Math.max(a.pitch, a.rest.pitch);
   }
+  // The full animated model near the camera (and for aircraft on the move within a mile and a half);
+  // the far-view one, a few draw calls instead of a hundred, for everything else
+  detailFor(a) {
+    if (!a.ecef) return;
+    const d = Cesium.Cartesian3.distance(this.viewer.camera.positionWC, a.ecef);
+    const lim = a.state !== 'parked' ? 2500 : 70 + a.spec.L * 1.5;
+    a.vis.setDetail(a.vis.detail ? d < lim * 1.35 : d < lim);
+  }
   playerNear(p, r) { const q = this.L.P.toLocal(this.sim.fm.lat, this.sim.fm.lon); return Math.hypot(q[0] - p[0], q[1] - p[1]) < r; }
 
   render(a, dt) {
+    const moving = a.state !== 'parked';
+    // A parked aircraft that is drawn with its far-view model does not change: place it twice a second
+    // (the ground height under it can still refine) instead of every frame
+    a.renderT = (a.renderT ?? 0) - dt;
+    if (!moving && a.renderH != null && !a.vis.detail && a.renderT > 0) { a.vis.t += dt; this.detailFor(a); return; }
+    a.renderT = 0.5;
     const [lat, lon] = this.geo(a);
     const gh = this.terrainH(lat, lon) ?? this.home.elev * FT + this.sim.geoid;
     const ground = a.alt < 0.5 && !['final', 'landing'].includes(a.state);
     const alt = gh + (ground ? a.rest.d : a.rest.d + a.alt);
     a.renderH = alt;
-    const moving = a.state !== 'parked';
+    a.ecef = Cesium.Cartesian3.fromRadians(lon, lat, alt, undefined, a.ecef);
+    this.detailFor(a);
     for (const pr of a.props) { pr.rpm = a.engines ? (a.v > 20 ? 2000 : 1100) : 0; pr.angle = (pr.angle + pr.rpm / 60 * 2 * Math.PI * dt) % (2 * Math.PI); }
     const air = a.alt > 3;
     a.vis.update({

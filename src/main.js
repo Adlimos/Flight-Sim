@@ -49,6 +49,13 @@ await Promise.all([initCustomModels(), loadLiveries()]);
 const liveryOf = spec => customModelInfo(spec.id)?.shipped ? (liveryById(spec.id, S.flight.liveries?.[spec.id]) || liveriesFor(spec.id)[0] || null) : null;
 const viewer = await createViewer($('#globe'), S.map);
 const scene = viewer.scene, globe = scene.globe;
+// behind the opaque loading screen the globe still draws (it has to, to load its tiles), but a
+// couple of dozen frames a second will do, leaving the machine to the loading itself
+{
+  const el = $('#loading');
+  const sync = () => { const v = el.hidden ? 60 : 24; if (viewer.targetFrameRate !== v) viewer.targetFrameRate = v; };
+  new MutationObserver(sync).observe(el, { attributes: true, attributeFilter: ['hidden'] }); sync();
+}
 loader.step(1, 'Loading 9,500 airports');
 const [db] = await Promise.all([new AirportDB().load(), worldBaseReady]);
 const airports = new AirportRenderer(viewer, db, { heightAt: (lat, lon) => heightSampler(lat, lon) });
@@ -368,6 +375,7 @@ function doAction(act) {
   }
 }
 const msgOut = m => hud?.message(m);
+const noseLeg = spec => spec.gear.legs.find(l => l.steer);
 input.on(doAction);
 
 // ------------------------------------------------------------------ main loop
@@ -438,7 +446,7 @@ function renderState(dt) {
   const k = sim.paused ? 0 : dt * sim.rate;
   return {
     lat: fm.lat, lon: fm.lon, alt: fm.alt + sim.geoid + renderOffset(dt, fm), q: fm.q, surf: fm.surf,
-    flapFrac: nf ? fm.flapPos / nf : 0, gearPos: fm.gearPos, spoiler: fm.spoilerPos, gearCompress: fm.gearCompress, steer: fm.tiller,
+    flapFrac: nf ? fm.flapPos / nf : 0, gearPos: fm.gearPos, spoiler: fm.spoilerPos, gearCompress: fm.gearCompress, steer: sim.tug ? clamp((sim.tug.steerAng || 0) / ((noseLeg(sim.spec)?.steerMax || 60) * DEG), -1, 1) : fm.tiller, tugYaw: -(sim.tug?.steerAng || 0),
     props: fm.engines.map(e => { const rpm = e.rpm || e.n2 * 12; e.propAngle = ((e.propAngle || 0) + rpm / 60 * 2 * Math.PI * k) % (2 * Math.PI); return { angle: e.propAngle, rpm }; }),
     lights: sim.sys ? sim.sys.extLights() : sim.lights,
     engines: fm.engines.map(e => ({ n1: e.n1 || 0, n2: e.n2 || 0, rpm: e.rpm || 0, running: e.running, reverse: e.revPos || 0 })),

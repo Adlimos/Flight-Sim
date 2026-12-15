@@ -139,7 +139,7 @@ export async function createViewer(container, settings) {
   const viewer = new Cesium.Viewer(container, {
     baseLayer: false, animation: false, timeline: false, baseLayerPicker: false, geocoder: false, homeButton: false,
     sceneModePicker: false, navigationHelpButton: false, fullscreenButton: false, infoBox: false, selectionIndicator: false,
-    creditContainer: credits, msaaSamples: settings.quality === 'low' ? 1 : 4, shouldAnimate: true,
+    creditContainer: credits, msaaSamples: settings.quality === 'low' ? 1 : settings.quality === 'high' ? 4 : 2, shouldAnimate: true,
     contextOptions: { webgl: { preserveDrawingBuffer: false, powerPreference: 'high-performance' } },
   });
   const scene = viewer.scene, globe = scene.globe;
@@ -162,15 +162,47 @@ export async function createViewer(container, settings) {
   scene.postProcessStages.fxaa.enabled = true;
   if (scene.postProcessStages.bloom) scene.postProcessStages.bloom.enabled = false;
   scene.light = new Cesium.SunLight();
-  viewer.resolutionScale = settings.quality === 'low' ? 0.7 : Math.min(window.devicePixelRatio || 1, settings.quality === 'high' ? 2 : 1.25);
+  // 60 frames a second at most: ProMotion and other 120 Hz screens would otherwise draw twice as
+  // many, for little gain, and laptops heat up and slow down
+  viewer.targetFrameRate = 60;
+  viewer.resolutionScale = baseScale(settings.quality);
+  autoResolution(viewer);
   await applyMapSettings(viewer, settings);
   return viewer;
+}
+const baseScale = q => q === 'low' ? 0.7 : Math.min(window.devicePixelRatio || 1, q === 'high' ? 2 : 1.25);
+
+// Dynamic resolution: when frames come too slowly for a few seconds the scene is drawn at a lower
+// resolution (most of the GPU's work scales with the pixel count), and back up while there is room.
+// The HUD and panels are page elements and stay sharp.
+function autoResolution(viewer) {
+  const A = viewer._autoRes = { base: viewer.resolutionScale, scale: viewer.resolutionScale, floor: 0.55, frames: 0, t0: performance.now(), good: 0, failedAt: 0 };
+  viewer.scene.postRender.addEventListener(() => {
+    A.frames++;
+    const now = performance.now(), dt = now - A.t0;
+    if (dt < 2000) return;
+    const fps = A.frames * 1000 / dt;
+    A.frames = 0; A.t0 = now;
+    // a hidden tab, or a frame held up by loading: not a measurement
+    if (document.hidden || dt > 6000) return;
+    if (fps < 38 && A.scale > A.floor + 0.01) {
+      A.failed = A.scale; A.failedAt = now;
+      A.scale = Math.max(A.floor, A.scale * (fps < 24 ? 0.8 : 0.9));
+      A.good = 0;
+    } else if (fps > 56 && A.scale < A.base - 0.01) {
+      // up again only after a while at a steady frame rate, and not straight back to where it struggled
+      if (++A.good >= 4 && !(A.failed && A.scale * 1.08 >= A.failed && now - A.failedAt < 60000)) { A.scale = Math.min(A.base, A.scale * 1.08); A.good = 0; }
+    } else A.good = 0;
+    if (Math.abs(viewer.resolutionScale - A.scale) > 0.005) viewer.resolutionScale = A.scale;
+  });
 }
 
 export async function applyMapSettings(viewer, settings) {
   const scene = viewer.scene, globe = scene.globe;
   const layers = viewer.imageryLayers;
-  layers.removeAll();
+  if (viewer._autoRes) { const b = baseScale(settings.quality); if (b !== viewer._autoRes.base) { viewer._autoRes.base = viewer._autoRes.scale = viewer.resolutionScale = b; viewer._autoRes.failed = 0; } }
+  // the base imagery goes; the airports' painted ground layers stay (and stay on top)
+  for (let i = layers.length - 1; i >= 0; i--) { const l = layers.get(i); if (!l._airport) layers.remove(l, true); }
   if (viewer._google) { scene.primitives.remove(viewer._google); viewer._google = null; }
   globe.show = true;
   let im = settings.imagery || 'esri';
@@ -183,6 +215,7 @@ export async function applyMapSettings(viewer, settings) {
       maximumLevel: 19, credit: new Cesium.Credit('Imagery © Esri, Maxar, Earthstar Geographics, and the GIS User Community'),
     }));
   } catch (e) { console.warn('imagery', e); }
+  for (let i = layers.length - 1; i >= 0; i--) if (!layers.get(i)._airport) { layers.lowerToBottom(layers.get(i)); break; }
   if (im === 'google3d') {
     try {
       let ts;

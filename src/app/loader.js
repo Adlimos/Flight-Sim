@@ -2,7 +2,7 @@
 // a night approach that touches down as the load finishes, or a takeoff roll that lifts off. The
 // steps are a checklist; the eye creeps along the flight path while a step runs, so the screen
 // keeps moving even when a step takes a while. Short loads (switching the map) get a plain card.
-import { LoadScene } from './loadScene.js';
+import { LoadScene, advance } from './loadScene.js';
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const TIPS = [
   'T opens the radio. Ask ground for taxi, then tower for takeoff.',
@@ -16,18 +16,27 @@ const TIPS = [
   'Esc pauses the flight and takes you to the title screen.',
 ];
 
+// the scene is drawn by a worker where the browser can hand it the canvas
+const canWorker = typeof OffscreenCanvas !== 'undefined' && 'transferControlToOffscreen' in HTMLCanvasElement.prototype && typeof Worker !== 'undefined';
+
 export class Loader {
   constructor(el) {
     this.el = el;
-    this.cur = 0; this.target = 0; this.raf = 0; this.tip = Math.floor(Math.random() * TIPS.length);
+    this.raf = 0; this.tip = Math.floor(Math.random() * TIPS.length); this.gen = 0;
     this.reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
     this.frame = this.frame.bind(this);
+    this.onResize = () => { const cv = this.el.querySelector('.ld-scene'); if (!cv) return; const sz = this.size(cv); if (this.remote) this.worker.postMessage({ type: 'size', size: sz }); else this.scene?.setSize(sz); };
+    addEventListener('resize', this.onResize);
   }
+  size(cv) { return { w: cv.clientWidth || innerWidth, h: cv.clientHeight || innerHeight, dpr: devicePixelRatio || 1 }; }
   // steps: the names of the waypoints; from / to: the ends of the line (airport idents)
   begin({ from = '', to = '', steps = [''], solid = false, title = '', scene = null } = {}) {
     clearTimeout(this.hideT); this.doneRes?.(); this.doneRes = null;
-    this.steps = steps; this.i = -1; this.cur = 0; this.target = 0; this.done = null; this.lastNow = null;
+    this.steps = steps; this.done = null; this.gen++;
+    this.st = { n: steps.length, i: -1, t0: performance.now(), cur: 0, last: null };
     this.scene?.destroy(); this.scene = null; this.readKey = '';
+    if (this.remote) this.worker.postMessage({ type: 'stop' });
+    this.remote = false;
     this.el.className = 'loader' + (solid ? ' solid' : '') + (scene ? ' scened' : '');
     const route = from || to ? `<p class="ld-route"><b>${esc(from)}</b>${to ? `<i></i><b>${esc(to)}</b>` : ''}</p>` : '';
     this.el.innerHTML = `
@@ -44,45 +53,78 @@ export class Loader {
       <div class="ld-bar"></div>`;
     this.el.hidden = false;
     this.el.classList.remove('out');
-    if (scene) { try { this.scene = new LoadScene(this.el.querySelector('.ld-scene'), scene); } catch { this.scene = null; } }
-    this.t0 = performance.now(); this.tStart = this.t0;
-    cancelAnimationFrame(this.raf); this.raf = requestAnimationFrame(this.frame);
+    cancelAnimationFrame(this.raf);
+    this.tStart = performance.now();
+    if (scene) {
+      const cv = this.el.querySelector('.ld-scene');
+      if (canWorker) {
+        try {
+          const off = cv.transferControlToOffscreen();
+          if (!this.worker) {
+            this.worker = new Worker(new URL('./loadScene.worker.js', import.meta.url), { type: 'module' });
+            this.worker.onmessage = e => this.fromWorker(e.data);
+            this.worker.onerror = () => { this.workerFailed = true; };
+          }
+          this.worker.postMessage({ type: 'init', id: this.gen, canvas: off, mode: scene, size: this.size(cv), n: steps.length, reduce: this.reduce }, [off]);
+          this.remote = true;
+        } catch (e) { this.remote = false; }
+      }
+      if (!this.remote) { try { this.scene = new LoadScene(cv, scene, this.size(cv)); } catch { this.scene = null; } }
+    }
+    // the worker drives the progress while it draws; the page only follows it
+    if (!this.remote) this.raf = requestAnimationFrame(this.frame);
   }
   // step i (0-based) is running; text says what is loading
   step(i, text) {
     if (!this.steps) this.begin();
-    this.i = Math.min(i, this.steps.length - 1); this.t0 = performance.now();
-    this.el.querySelector('.ld-step').textContent = text || this.steps[this.i];
+    this.st.i = Math.min(i, this.steps.length - 1); this.st.t0 = performance.now();
+    if (this.remote) this.worker.postMessage({ type: 'step', i: this.st.i });
+    this.el.querySelector('.ld-step').textContent = text || this.steps[this.st.i];
     this.el.querySelectorAll('.ld-list li').forEach((w, k) => {
-      w.className = k < this.i ? 'past' : k === this.i ? 'now' : '';
-      w.querySelector('em').textContent = k < this.i ? 'done' : k === this.i ? 'loading' : '';
+      w.className = k < this.st.i ? 'past' : k === this.st.i ? 'now' : '';
+      w.querySelector('em').textContent = k < this.st.i ? 'done' : k === this.st.i ? 'loading' : '';
     });
   }
   // fly to the end of the line, then fade out
   end() {
     if (this.el.hidden) return Promise.resolve();
-    this.i = this.steps.length; this.target = 1;
+    this.st.i = this.steps.length;
+    if (this.remote) {
+      this.worker.postMessage({ type: 'end' });
+      // a worker that stopped answering must not keep the loading screen up
+      clearTimeout(this.endT); this.endT = setTimeout(() => { if (this.remote && !this.el.hidden) this.finish(); }, 4000);
+    }
     return this.done ||= new Promise(res => { this.doneRes = res; });
   }
+  fromWorker(d) {
+    if (!this.remote || d.id !== this.gen) return;
+    this.show(d.cur, d.cam);
+    if (d.finished) this.finish();
+  }
+  show(cur, cam) {
+    this.el.style.setProperty('--p', cur.toFixed(4));
+    if (cam) this.readouts(cam);
+  }
   frame(now) {
-    const n = this.steps.length;
-    if (this.i < n) {
-      // creep towards the step's waypoint, never quite reaching it until the step is over
-      const t = (now - this.t0) / 1000, i = Math.max(0, this.i);
-      this.target = (i + 0.92 * (1 - Math.exp(-t / 3))) / n;
-    }
-    // eased by time, not per frame, so a slow frame rate during loading does not hold the bar back
-    const dt = Math.min(1, Math.max(0, (now - (this.lastNow ?? now)) / 1000)); this.lastNow = now;
-    this.cur += (this.target - this.cur) * (this.reduce ? 1 : 1 - Math.exp(-dt * (this.i >= n ? 12 : 5.7)));
-    this.el.style.setProperty('--p', this.cur.toFixed(4));
-    if (this.scene) this.readouts(this.scene.draw(this.cur, (now - this.tStart) / 1000, this.reduce));
-    if (this.i >= n && this.cur > 0.995) {
-      this.el.classList.add('out');
-      this.el.querySelectorAll('.ld-list li').forEach(w => { w.className = 'past'; w.querySelector('em').textContent = 'done'; });
-      this.hideT = setTimeout(() => { this.el.hidden = true; this.steps = null; this.scene?.destroy(); this.scene = null; this.doneRes?.(); this.done = null; }, this.reduce ? 0 : 380);
-      return;
-    }
+    const cur = advance(this.st, now, this.reduce);
+    this.show(cur, this.scene ? this.scene.draw(cur, (now - this.tStart) / 1000, this.reduce) : null);
+    if (this.st.i >= this.st.n && cur > 0.995) { this.finish(); return; }
     this.raf = requestAnimationFrame(this.frame);
+  }
+  finish() {
+    if (this.finishing === this.gen) return;
+    this.finishing = this.gen;
+    clearTimeout(this.endT);
+    this.el.style.setProperty('--p', '1');
+    this.el.classList.add('out');
+    this.el.querySelectorAll('.ld-list li').forEach(w => { w.className = 'past'; w.querySelector('em').textContent = 'done'; });
+    const g = this.gen;
+    this.hideT = setTimeout(() => {
+      if (g !== this.gen) return;
+      this.el.hidden = true; this.steps = null; this.scene?.destroy(); this.scene = null;
+      if (this.remote) { this.worker.postMessage({ type: 'stop' }); this.remote = false; }
+      this.doneRes?.(); this.done = null;
+    }, this.reduce ? 0 : 380);
   }
   // the numbers in the corner: distance and height on the approach, speed on the takeoff roll
   readouts(cam) {

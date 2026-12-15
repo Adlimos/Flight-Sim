@@ -2,6 +2,7 @@
 // network, from the FlightGear AI ground networks built out of the X-Plane scenery gateway
 // (scripts/build-groundnets.mjs, GPL v2). Turned into the same layout structure the generated
 // airports use, so ATC taxi routes, AI traffic, spawning and the stand markings all work on them.
+import { addTerminals } from './terminals.js';
 import { DEG } from '../sim/math.js';
 import { STAND } from './airportLayout.js';
 
@@ -157,5 +158,6 @@ export function buildLayoutGN(apt, gn, base) {
   };
   for (const [v, es] of tadj) if (es.length !== 2) for (const e of es) if (!used.has(e)) L.taxiways.push({ pts: walk(v, e), name: e.name, w: twW, gn: true });
   for (const e of taxiEdges) if (!used.has(e)) L.taxiways.push({ pts: walk(e.a, e), name: e.name, w: twW, gn: true });
+  addTerminals(L);
   return L;
 }

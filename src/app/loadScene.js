@@ -17,8 +17,12 @@ const DEG = Math.PI / 180, GS = 3 * DEG, RWY = 3000, AIM = 300;
 function rng(seed) { return () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; }; }
 
 // a soft round glow in one colour, drawn once and scaled for every light
+const makeCanvas = (w, h) => {
+  if (typeof OffscreenCanvas !== 'undefined') return new OffscreenCanvas(w, h);
+  const c = document.createElement('canvas'); c.width = w; c.height = h; return c;
+};
 function sprite(rgb) {
-  const c = document.createElement('canvas'); c.width = c.height = 64;
+  const c = makeCanvas(64, 64);
   const g = c.getContext('2d'), gr = g.createRadialGradient(32, 32, 0, 32, 32, 32);
   gr.addColorStop(0, 'rgba(255,255,255,1)');
   gr.addColorStop(0.12, `rgba(${rgb},1)`);
@@ -32,19 +36,35 @@ const RGB = {
   green: '70,255,140', blue: '70,120,255', flash: '235,245,255', tail: '255,40,30',
 };
 
+// Progress along the flight path, shared by the page and the worker that may draw the scene:
+// st = { n steps, i running step (n once ended), t0 when it started, cur, last } (times in ms)
+export function advance(st, now, reduce) {
+  if (st.i < st.n) {
+    // creep towards the step's waypoint, never quite reaching it until the step is over
+    const t = (now - st.t0) / 1000, i = Math.max(0, st.i);
+    st.target = (i + 0.92 * (1 - Math.exp(-t / 3))) / st.n;
+  } else st.target = 1;
+  // eased by time, not per frame, so a slow frame rate during loading does not hold the bar back
+  const dt = Math.min(1, Math.max(0, (now - (st.last ?? now)) / 1000)); st.last = now;
+  st.cur += (st.target - st.cur) * (reduce ? 1 : 1 - Math.exp(-dt * (st.i >= st.n ? 12 : 5.7)));
+  return st.cur;
+}
+
 export class LoadScene {
-  constructor(canvas, mode = 'approach') {
+  // canvas: a page canvas, or an OffscreenCanvas in a worker; size: { w, h, dpr } in CSS pixels
+  constructor(canvas, mode = 'approach', size) {
     this.c = canvas; this.g = canvas.getContext('2d'); this.mode = mode;
     this.sprites = Object.fromEntries(Object.entries(RGB).map(([k, v]) => [k, sprite(v)]));
     this.fill = Object.fromEntries(Object.entries(RGB).map(([k, v]) => [k, `rgb(${v})`]));
     this.build();
-    this.resize = this.resize.bind(this);
-    addEventListener('resize', this.resize); this.resize();
+    if (size) this.setSize(size);
   }
-  destroy() { removeEventListener('resize', this.resize); }
-  resize() {
-    const r = Math.min(2, devicePixelRatio || 1), w = this.c.clientWidth || innerWidth, h = this.c.clientHeight || innerHeight;
-    this.c.width = Math.round(w * r); this.c.height = Math.round(h * r); this.dpr = r;
+  destroy() {}
+  // at most 1.5 device pixels per CSS pixel: the lights are soft anyway, and a full Retina canvas
+  // is four times the pixels of a plain one
+  setSize({ w, h, dpr }) {
+    const r = Math.min(1.5, dpr || 1);
+    this.c.width = Math.max(1, Math.round(w * r)); this.c.height = Math.max(1, Math.round(h * r)); this.dpr = r;
   }
 
   build() {

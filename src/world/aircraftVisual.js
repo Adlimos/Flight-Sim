@@ -1,7 +1,7 @@
 // Renders an aircraft (player or AI) from a procedural GLB and drives its moving parts.
 import * as Cesium from 'cesium';
 import { buildAircraftModel } from '../models/aircraftModel.js';
-import { loadCustomModel, customTransform, customModelInfo } from '../models/customModels.js';
+import { loadCustomModel, loadLodModel, customTransform, customModelInfo } from '../models/customModels.js';
 import { applyLivery, liveryById } from '../models/liveries.js';
 import { qrot } from '../sim/math.js';
 import { buildTugGLB } from './airportModels.js';
@@ -29,6 +29,20 @@ export function getModelData(spec, opts = {}) {
     const s = opts.livery ? { ...spec, model: { ...spec.model, livery: opts.livery } } : spec;
     modelCache.set(key, buildAircraftModel(s, { texW: opts.texW }));
   }
+  return modelCache.get(key);
+}
+
+// the far-view model of a shipped FlightGear aircraft, with the same livery; null where there is none
+export function getLodData(spec, opts = {}) {
+  const ci = customModelInfo(spec.id);
+  if (!ci?.shipped || !ci.fg) return Promise.resolve(null);
+  const fl = opts.fgLivery ? liveryById(spec.id, opts.fgLivery) : null;
+  const key = 'lod:' + spec.id + (fl?.images ? ':livery:' + fl.id : '');
+  if (!modelCache.has(key)) modelCache.set(key, loadLodModel(spec.id).then(async bytes => {
+    if (!bytes) return null;
+    if (fl?.images) { try { bytes = await applyLivery(bytes, fl); } catch (e) { console.warn('livery', fl.id, e); } }
+    return { glb: bytes, custom: null, fg: null, nodeNames: [], movers: {}, gearNodes: [], propNodes: [], lod: true };
+  }).catch(() => null));
   return modelCache.get(key);
 }
 
@@ -85,24 +99,58 @@ export class AircraftVisual {
     this.lights = { beacon: true, strobe: true, landing: false, nav: true };
     // settles once the model is drawn (or failed / was destroyed), for loading indicators
     this.loaded = new Promise(res => { this._loaded = res; });
-    this.load().catch(e => { console.warn('aircraft model', e); this._loaded(false); });
+    // Level of detail (AI traffic): the far-view model first, the full animated one only once
+    // setDetail(true) asks for it, i.e. when the camera comes close
+    this.shown = true; this.detail = !opts.lod;
+    (opts.lod ? this.loadLow() : this.load()).catch(e => { console.warn('aircraft model', e); this._loaded(false); });
   }
-  async load() {
-    const data = await getModelData(this.spec, this.opts);
-    if (this.destroyed) { this._loaded(false); return; }
-    this.data = data;
-    this.model = await Cesium.Model.fromGltfAsync({
+  makeModel(data) {
+    return Cesium.Model.fromGltfAsync({
       gltf: data.glb, basePath: glbBasePath(data.glb), upAxis: data.custom ? Cesium.Axis.Y : Cesium.Axis.Z, forwardAxis: Cesium.Axis.X,
       minimumPixelSize: this.opts.minimumPixelSize ?? 0, maximumScale: 20000,
       shadows: this.opts.shadows ? Cesium.ShadowMode.ENABLED : Cesium.ShadowMode.DISABLED,
       allowPicking: false, releaseGltfJson: false,
     });
-    if (this.destroyed) { this.model.destroy(); this._loaded(false); return; }
+  }
+  async loadLow() {
+    const data = await getLodData(this.spec, this.opts);
+    if (this.destroyed) { this._loaded(false); return; }
+    if (!data) { this.detail = true; return this.load(); } // no far-view model: always the full one
+    const m = await this.makeModel(data);
+    if (this.destroyed) { m.destroy(); this._loaded(false); return; }
+    this.low = this.scene.primitives.add(m);
+    m.show = false;
+    m.readyEvent.addEventListener(() => { this.lowReady = true; this._loaded(true); });
+    if (this.detail) this.load();
+  }
+  async load() {
+    if (this.loading) return;
+    this.loading = true;
+    const data = await getModelData(this.spec, this.opts);
+    if (this.destroyed) { this._loaded(false); return; }
+    this.data = data;
+    const model = await this.makeModel(data);
+    if (this.destroyed) { model.destroy(); this._loaded(false); return; }
+    this.model = model;
+    model.show = false;
     this.scene.primitives.add(this.model);
     this.model.readyEvent.addEventListener(() => { this.ready = true; this.nodes = {}; for (const n of data.nodeNames) this.nodes[n] = this.model.getNode(n); this._loaded(true); });
     this.model.errorEvent?.addEventListener(e => { console.warn('aircraft model', e); this._loaded(false); });
   }
-  setShow(v) { if (this.model) this.model.show = v; }
+  setShow(v) { this.shown = v; this.applyShow(); }
+  // near: draw the full animated model (loaded on first use); far: the far-view one
+  setDetail(near) {
+    if (near === this.detail) return;
+    this.detail = near;
+    if (near && !this.loading) this.load().catch(e => console.warn('aircraft model', e));
+    this.applyShow();
+  }
+  // the full model while it is wanted and ready (or there is no far-view one), else the far-view one
+  applyShow() {
+    const full = !this.low || (this.detail && this.ready);
+    if (this.model) this.model.show = this.shown && full;
+    if (this.low) this.low.show = this.shown && !full && !!this.lowReady;
+  }
   // pushback tug, built on first use and carried in the aircraft's frame
   async setTug(on) {
     if (on === this.tugOn) return;
@@ -122,7 +170,8 @@ export class AircraftVisual {
     if (this.lastMM) m.modelMatrix = this.lastMM;
   }
   // the tug's own motion relative to the nose gear: [forward m, left m, yaw rad]
-  placeTug(mm, dt) {
+  // steerYaw: the tug swung about the nose gear with the nose wheel (radians, to the left positive)
+  placeTug(mm, dt, steerYaw = 0) {
     const A = this.tugAnim, sx = this.tugX ?? 0;
     let off = [0, 0, 0], base = mm;
     if (A) {
@@ -141,6 +190,7 @@ export class AircraftVisual {
         if (A.t > 14) { this.tug.show = false; this.tugAnim = null; return; }
       }
     } else if (!this.tugOn) { this.tug.show = false; return; }
+    else off = [0, 0, steerYaw];
     this.tug.show = true;
     const c = Math.cos(off[2]), s = Math.sin(off[2]);
     // base * T(sx + off) * Rz(yaw) * T(-sx)
@@ -149,13 +199,17 @@ export class AircraftVisual {
   }
   // state: { lat, lon, alt, q, surf:{up,ur,uy}, flapFrac, gearPos, spoiler, props:[{angle,rpm}], droop }
   update(st, dt) {
-    if (!this.model) return;
     this.t += dt;
+    if (!this.model && !this.low) return;
     const mm = modelMatrix(st.lat, st.lon, st.alt, st.q, scratchM);
-    if (this.tug) this.placeTug(mm, dt);
+    if (this.tug) this.placeTug(mm, dt, st.tugYaw || 0);
     this.lastMM = Cesium.Matrix4.clone(mm, this.lastMM);
+    this.applyShow();
+    if (this.low) this.low.modelMatrix = Cesium.Matrix4.clone(mm, this.low.modelMatrix);
+    if (!this.model) return;
     this.model.modelMatrix = this.data?.custom ? Cesium.Matrix4.multiply(mm, this.data.custom, new Cesium.Matrix4()) : Cesium.Matrix4.clone(mm, this.model.modelMatrix);
-    if (!this.ready) return;
+    // the animations only matter while the full model is the one drawn
+    if (!this.ready || (this.low && !this.detail)) return;
     if (this.data.fg) { this.updateFG(st, dt); return; }
     const n = this.nodes, mv = this.data.movers;
     const setHinge = (name, ang) => { const m = mv[name]; if (m && n[name]) n[name].matrix = hingeMatrix(m.axis, ang, new Cesium.Matrix4()); };
@@ -266,5 +320,5 @@ export class AircraftVisual {
       if (show) node.matrix = Cesium.Matrix4.multiply(Cesium.Matrix4.fromColumnMajorArray(M), node.originalMatrix, new Cesium.Matrix4());
     }
   }
-  destroy() { this.destroyed = true; this._loaded(false); if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
+  destroy() { this.destroyed = true; this._loaded(false); if (this.low) { this.scene.primitives.remove(this.low); this.low = null; } if (this.model) { this.scene.primitives.remove(this.model); this.model = null; } if (this.tug) { this.scene.primitives.remove(this.tug); this.tug = null; } }
 }

@@ -327,6 +327,13 @@ export class Sim {
     // yaw rate (positive = nose right = tail left)
     fm.w[2] = T.manual ? clamp(-(this.ctl?.yaw || 0), -1, 1) * v / T.rmin : clamp(w * v, -v / T.rmin, v / T.rmin);
     if (T.manual) T.s += v * h;
+    // the nose wheel, held by the tug, points along the path it rolls: reversing at v while yawing at
+    // r, the nose gear (wheelbase Lw ahead of the mains) slides sideways at r Lw. Drawn on the wheel and
+    // the tug, which pivots with it (right positive)
+    const legs = this.spec.gear.legs, nl = legs.find(l => l.steer) || legs[0], mains = legs.filter(l => l !== nl);
+    const Lw = Math.max(2, nl.x - mains.reduce((a, l) => a + l.x, 0) / Math.max(1, mains.length));
+    const want = v > 0.04 ? clamp(-Math.atan(fm.w[2] * Lw / v), -1.25, 1.25) : (T.steerAng || 0);
+    T.steerAng = (T.steerAng || 0) + (want - (T.steerAng || 0)) * Math.min(1, h * 2.5);
     if ((!T.manual && left < 0.4 && T.v < 0.05) || (T.stopping && T.v <= 0.01)) {
       halt(); this.tug = null;
       this.emit('tug', null);

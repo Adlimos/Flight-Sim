@@ -71,6 +71,20 @@ export async function loadCustomModel(id) {
   return bytes ? { bytes, info } : null;
 }
 
+// The far-view copy of a shipped FlightGear model (scripts/fg/lod.mjs): frozen in its parked pose, a few
+// merged parts instead of a hundred animated ones. null where there is none.
+const lodCache = new Map();
+export function loadLodModel(id) {
+  const info = index[id];
+  if (!info?.shipped || !info.fg) return Promise.resolve(null);
+  if (!lodCache.has(id)) lodCache.set(id, fetch(`${base}lod/${id}.glb`).then(async r => {
+    if (!r.ok) return null;
+    const b = new Uint8Array(await r.arrayBuffer());
+    return b[0] === 0x67 && b[1] === 0x6c && b[2] === 0x54 && b[3] === 0x46 ? b : null; // 'glTF'
+  }).catch(() => null));
+  return lodCache.get(id);
+}
+
 // Local transform (column-major 4x4) placing the model in the aircraft frame (x fwd, y left, z up)
 // after Cesium's Y-up to Z-up correction, which maps glTF (x, y, z) to (x, -z, y).
 export function customTransform(info, spec) {
