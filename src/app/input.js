@@ -50,6 +50,7 @@ export const BINDINGS = [
     ['tower', 'Tower view', ['Digit3']],
     ['flyby', 'Flyby view', ['Digit4']],
     ['panel', 'Show cockpit panels', ['Tab']],
+    ['glass', 'Instrument panel overlay (cockpit view)', ['KeyI']],
     ['map', 'Map and flight plan', ['KeyM']],
     ['atc', 'ATC radio', ['KeyT']],
     ['hud', 'Hide HUD', ['KeyH']],

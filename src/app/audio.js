@@ -424,18 +424,39 @@ export class Audio {
   thumpLock() { this.shot('ck/relay', this.isInside ? 0.5 : 0.25, { out: this.isInside ? this.inside : this.me.em.in, rate: 0.7 }); }
 
   gpws(sim, fm, s) {
-    const ra = fm.agl / FT, big = s.L > 15;
-    if (!fm.onGround && big) {
+    const ra = fm.agl / FT;
+    // airliners, regional types and Concorde have these; light aircraft and the fighter do not
+    const big = !/General aviation|Aerobatic|Military|^Turboprop$/.test(s.category || '') && s.L > 15;
+    if (!big) { this.lastRa = ra; return; }
+    const ias = fm.ias / KT, boeing = /^b7/.test(s.id), airbus = /^a3/.test(s.id);
+    // takeoff: "V1" (synthetic on the Airbus, the pilot monitoring on the others) and "rotate"
+    if (fm.onGround) {
+      if (ias < 30) this.toSaid = new Set();
+      const vr = s.speeds.vr, v1 = vr - (s.speeds.v1Gap ?? Math.min(8, vr * 0.05));
+      const T = this.toSaid ??= new Set(), thrust = fm.engines.some(e => (e.throttle ?? 0) > 0.6);
+      if (thrust && fm.vs > -1) {
+        if (!T.has('v1') && this.lastIas < v1 && ias >= v1) { T.add('v1'); this.say('vee one', 1.15); }
+        if (!T.has('vr') && this.lastIas < vr && ias >= vr) { T.add('vr'); this.say('rotate', 1.1); }
+      }
+    }
+    this.lastIas = ias;
+    if (!fm.onGround) {
       const vs = fm.vs / FT * 60;
-      if (fm.vs < -1) {
+      // the height calls: armed once descending on an approach; from then on each height is called
+      // as it is passed on the way down, flare included (where the sink rate is almost nothing)
+      if (fm.vs < -1 && ra < 2600) this.appr = true;
+      if (this.appr && fm.vs < 0.3) {
         const H = [[2500, '2500', 'twenty five hundred'], [1000, '1000', 'one thousand'], [500, '500', 'five hundred'], [400, '400', 'four hundred'], [300, '300', 'three hundred'],
           [200, '200', 'two hundred'], [100, '100', 'one hundred'], [50, '50', 'fifty'], [40, '40', 'forty'], [30, '30', 'thirty'], [20, '20', 'twenty'], [10, '10', 'ten']];
-        for (const [h, f, txt] of H) if (this.lastRa > h && ra <= h && !this.said.has(h)) { this.said.add(h); this.callout(f, txt); }
+        for (const [h, f, txt] of H) {
+          if (boeing && h >= 200 && h <= 400) continue; // Boeing: 2500, 1000, 500, then 100 down
+          if (this.lastRa > h && ra <= h && !this.said.has(h)) { this.said.add(h); this.callout(f, txt); }
+        }
         const dh = sim.ap?.ils ? 200 : 0;
         if (dh && this.lastRa > dh + 100 && ra <= dh + 100 && !this.said.has('100a')) { this.said.add('100a'); this.callout('100-above', 'one hundred above'); }
         if (dh && this.lastRa > dh + 5 && ra <= dh + 5 && !this.said.has('min')) { this.said.add('min'); this.callout('minimum', 'minimum'); }
         // Airbus: "retard" in the flare while the thrust levers are not at idle
-        if (/^a3/.test(s.id) && ra < 20 && ra > 3 && !this.said.has('retard') && fm.engines.some(e => (e.throttle ?? 0) > 0.05)) { this.said.add('retard'); this.callout('retard', 'retard'); }
+        if (airbus && ra < 20 && ra > 3 && !this.said.has('retard') && fm.engines.some(e => (e.throttle ?? 0) > 0.05)) { this.said.add('retard'); this.callout('retard', 'retard'); }
       }
       // mode 1 excessive sink rate, mode 4 too low gear
       this.gpwsT = Math.max(0, (this.gpwsT || 0) - 1 / 60);
@@ -446,7 +467,8 @@ export class Audio {
         else if (ra < 500 && fm.gearLever === 0 && fm.ias / KT < 190 && fm.vs < 0) { this.callout('too-low-gear', 'too low gear'); this.gpwsT = 4; }
       }
     }
-    if (ra > 1500 || fm.onGround) { if (ra > 1500) this.said.clear(); }
+    // climbing away (or a go-around) re-arms the calls for the next approach
+    if (ra > 1500 || (fm.vs > 2 && ra > 200)) { this.said.clear(); if (ra > 2700 || fm.vs > 2) this.appr = false; }
     this.lastRa = ra;
   }
 

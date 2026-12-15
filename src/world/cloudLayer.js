@@ -107,7 +107,9 @@ void main() {
   vec3 dirEC = normalize(ecf.xyz / ecf.w);
   vec3 dir = normalize((czm_inverseView * vec4(dirEC, 0.0)).xyz);
   // scene distance along it (the sky is "infinitely" far)
-  float depth = czm_readDepth(depthTexture, v_textureCoordinates);
+  // the raw (logarithmic) depth goes straight to czm_windowToEyeCoordinates, which undoes it itself:
+  // undoing it twice put everything near (the aircraft above all) far beyond the cloud deck
+  float depth = texture(depthTexture, v_textureCoordinates).r;
   float sceneT = 1e9;
   if (depth > 0.0 && depth < 1.0) {
     vec4 pe = czm_windowToEyeCoordinates(gl_FragCoord.xy, depth);

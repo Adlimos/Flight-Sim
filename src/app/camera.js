@@ -10,7 +10,10 @@ export class CameraRig {
   constructor(viewer, canvas) {
     this.viewer = viewer; this.cam = viewer.camera;
     this.mode = 'chase';
-    this.head = { yaw: 0, pitch: -8 * DEG };   // cockpit look
+    // cockpit look; with a flight deck drawn round the eye, a wider view a little further down so
+    // the instrument panel's displays are in it
+    this.deckView = { fov: 62, pitch: -8 * DEG };
+    this.head = { yaw: 0, pitch: -8 * DEG };
     this.orbit = { yaw: 0, pitch: 10 * DEG, dist: 1 }; // chase, relative to the aircraft heading
     this.fov = 60;
     this.M = new Cesium.Matrix4();
@@ -62,10 +65,11 @@ export class CameraRig {
     else if (this.mode === 'chase') { this.orbit.yaw = wrapPi(this.orbit.yaw - dx * 5); this.orbit.pitch = clamp(this.orbit.pitch + dy * 3, -10 * DEG, 85 * DEG); }
     else { this.aim.yaw = clamp(this.aim.yaw - dx * 2, -1.2, 1.2); this.aim.pitch = clamp(this.aim.pitch + dy * 1.5, -0.8, 0.8); }
   }
-  recentre() { this.head.yaw = 0; this.head.pitch = -8 * DEG; this.orbit.yaw = 0; this.orbit.pitch = 10 * DEG; this.aim.yaw = this.aim.pitch = 0; this.spin.x = this.spin.y = 0; }
+  setDeck(on) { this.deckView = on ? { fov: 78, pitch: -17 * DEG } : { fov: 62, pitch: -8 * DEG }; this.head.pitch = this.deckView.pitch; if (this.mode === 'cockpit') this.fov = this.deckView.fov; }
+  recentre() { this.head.yaw = 0; this.head.pitch = this.deckView.pitch; this.orbit.yaw = 0; this.orbit.pitch = 10 * DEG; this.aim.yaw = this.aim.pitch = 0; this.spin.x = this.spin.y = 0; }
   setMode(m) {
     this.mode = m; this.flybyPos = null;
-    if (m === 'cockpit') this.fov = 62; else if (m === 'tower') this.fov = 30; else this.fov = 55;
+    if (m === 'cockpit') this.fov = this.deckView.fov; else if (m === 'tower') this.fov = 30; else this.fov = 55;
     return m;
   }
   next() { return this.setMode(MODES[(MODES.indexOf(this.mode) + 1) % MODES.length]); }

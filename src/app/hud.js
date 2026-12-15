@@ -36,6 +36,7 @@ export class HUD {
     // messages
     this.msgs = h('div', 'hud-msgs'); root.appendChild(this.msgs);
     this.center = h('div', 'hud-center'); root.appendChild(this.center);
+    this.corner = h('div', 'hud-corner'); root.appendChild(this.corner); // the landing report, out of the way of the view
     // pushback: shown while stopped on the ground, and while the tug is connected
     this.push = h('div', 'hud-push'); root.appendChild(this.push);
     this.push.addEventListener('click', e => {
@@ -179,7 +180,7 @@ export class HUD {
   showLanding(r) {
     const off = r.offCl !== undefined ? `<div><span>Centreline</span><b>${Math.abs(r.offCl).toFixed(1)} m ${r.offCl > 0 ? 'right' : 'left'}</b></div><div><span>From threshold</span><b>${Math.round(r.fromThr)} m${r.inTdz ? '' : ' (outside touchdown zone)'}</b></div>` : '';
     const el = h('div', 'landing ' + r.tone, `<h3>${r.grade}</h3><div class="lgrid"><div><span>Rate</span><b>${Math.round(r.fpm)} fpm</b></div><div><span>Load</span><b>${r.g.toFixed(2)} g</b></div><div><span>Pitch</span><b>${r.pitch.toFixed(1)}°</b></div><div><span>Speed</span><b>${Math.round(r.ias)} kt</b></div>${off}</div>${r.runway ? `<p>Runway ${r.runway}</p>` : ''}`);
-    this.center.innerHTML = ''; this.center.appendChild(el);
+    this.corner.innerHTML = ''; this.corner.appendChild(el);
     setTimeout(() => el.classList.add('out'), 9000);
     setTimeout(() => el.remove(), 9600);
   }

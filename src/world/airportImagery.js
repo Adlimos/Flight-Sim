@@ -4,25 +4,37 @@
 import * as Cesium from 'cesium';
 import { Painter } from './airportPaint.js';
 
-const SIZE = 256;
-const MAX_LEVEL = 21; // ~4 cm a pixel
-let worker = null, workerFailed = false, reqN = 0;
+// Big tiles, few levels: a view of an airport from the ground needs hundreds of tiles, and each
+// costs a request, a round trip to a worker and a texture upload, so fewer, larger ones fill the
+// view much sooner (512 px at level 19 is ~7 cm a pixel, as sharp as 256 px at level 20)
+const SIZE = 512;
+const MAX_LEVEL = 19;
+const IN_FLIGHT = 16; // per airport; the nearest tiles are asked for first
+const N_WORKERS = 2;
+let workers = null, workerFailed = false, reqN = 0, rr = 0;
 const pending = new Map();
-function getWorker() {
-  if (worker || workerFailed) return worker;
+// the painters: every one holds every airport's drawing list; tiles go round-robin
+function getWorkers() {
+  if (workers || workerFailed) return workers;
   try {
     if (typeof OffscreenCanvas === 'undefined' || !('transferToImageBitmap' in OffscreenCanvas.prototype)) throw new Error('no OffscreenCanvas');
-    worker = new Worker(new URL('./airportPaint.worker.js', import.meta.url), { type: 'module' });
-    worker.onmessage = e => { const p = pending.get(e.data.req); if (p) { pending.delete(e.data.req); p(e.data.bmp); } };
-    worker.onerror = e => { console.warn('airport painter worker', e.message || e); workerFailed = true; worker = null; for (const p of pending.values()) p(null); pending.clear(); };
-  } catch (e) { workerFailed = true; worker = null; }
-  return worker;
+    const n = Math.max(1, Math.min(N_WORKERS, (navigator.hardwareConcurrency || 2) - 1));
+    workers = Array.from({ length: n }, () => {
+      const w = new Worker(new URL('./airportPaint.worker.js', import.meta.url), { type: 'module' });
+      w.onmessage = e => { const p = pending.get(e.data.req); if (p) { pending.delete(e.data.req); p(e.data.bmp); } };
+      w.onerror = e => { console.warn('airport painter worker', e.message || e); workerFailed = true; workers = null; for (const p of pending.values()) p(null); pending.clear(); };
+      return w;
+    });
+  } catch (e) { workerFailed = true; workers = null; }
+  return workers;
 }
 // main-thread fallback: paint queued tiles within a few milliseconds per frame
 let local = null;
 const queue = [];
+const lists = new Map(); // id -> drawing list, for the main-thread painter should the workers fail
 function paintLocal(id, box) {
-  local ??= { painter: new Painter(), lists: new Map() };
+  local ??= { painter: new Painter() };
+  if (!local.painter.airports.has(id) && lists.has(id)) local.painter.add(id, structuredClone(lists.get(id)));
   return new Promise(res => { queue.push({ id, box, res }); if (queue.length === 1) setTimeout(drain, 0); });
 }
 function drain() {
@@ -63,12 +75,12 @@ class AirportTiles {
     const B = this.list.bb;
     if (B[0] > box[2] || B[2] < box[0] || B[1] > box[3] || B[3] < box[1]) return Promise.resolve(EMPTY);
     // a handful at a time, so the nearest (asked for first) are not stuck behind far ones
-    if (this.inflight >= 6) return undefined;
+    if (this.inflight >= IN_FLIGHT) return undefined;
     this.inflight++;
     const done = img => { this.inflight--; return img || EMPTY; };
-    const w = getWorker();
-    if (w) {
-      const req = ++reqN;
+    const ws = getWorkers();
+    if (ws) {
+      const req = ++reqN, w = ws[rr++ % ws.length];
       return new Promise(res => { pending.set(req, res); w.postMessage({ type: 'tile', id: this.id, box, size: SIZE, req }); }).then(done);
     }
     return paintLocal(this.id, box).then(done);
@@ -80,9 +92,9 @@ export class AirportGround {
   constructor(viewer) { this.viewer = viewer; this.layers = new Map(); }
   add(id, P, list) {
     this.remove(id);
-    const w = getWorker();
-    if (w) w.postMessage({ type: 'add', id, list });
-    else { local ??= { painter: new Painter(), lists: new Map() }; local.painter.add(id, structuredClone(list)); }
+    const ws = getWorkers();
+    lists.set(id, list);
+    if (ws) for (const w of ws) w.postMessage({ type: 'add', id, list });
     const provider = new AirportTiles(id, P, list);
     const layer = new Cesium.ImageryLayer(provider, { rectangle: provider.rectangle });
     layer._airport = id;
@@ -95,8 +107,9 @@ export class AirportGround {
     e.provider.dead = true;
     this.viewer.imageryLayers.remove(e.layer, true);
     this.layers.delete(id);
-    if (worker) worker.postMessage({ type: 'remove', id });
-    else local?.painter.remove(id);
+    lists.delete(id);
+    if (workers) for (const w of workers) w.postMessage({ type: 'remove', id });
+    local?.painter.remove(id);
   }
   has(id) { return this.layers.has(id); }
 }

@@ -283,6 +283,9 @@ kbd { display: inline-block; min-width: 22px; padding: 1px 5px; border: 1px soli
 .glass-nd-ctl button { background: #1d242a; border: 1px solid #3a434b; border-radius: 3px; color: #e6edf2; font-family: var(--cond); font-weight: 600; font-size: .8rem; padding: 1px 6px; min-width: 22px; }
 .glass-nd-ctl output { min-width: 42px; text-align: center; }
 body.glass-on .hud-pfd, body.glass-on .hud-strip { display: none; }
+.flightdeck { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.flightdeck[hidden] { display: none; }
+body.deck-on .hud-pfd { display: none; }
 body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .hud-dock { position: absolute; top: 12px; right: 14px; display: flex; gap: 4px; padding: 4px; background: rgba(30, 41, 51, .85); border: 1px solid var(--edge); border-radius: 8px; backdrop-filter: blur(6px); z-index: 3; pointer-events: auto; }
 .hud-dock button { display: flex; align-items: center; gap: 6px; background: transparent; border: 1px solid transparent; border-radius: 5px; padding: 4px 8px; font-family: var(--cond); font-weight: 600; font-size: .92rem; color: var(--ink-2); }
@@ -305,6 +308,14 @@ body.glass-on .hud-ap { bottom: calc(var(--glass-h) + 10px); }
 .landing, .crash { background: rgba(22, 31, 39, .94); border: 1px solid var(--edge); border-top: 4px solid var(--green); border-radius: 8px; padding: 16px 22px 18px; min-width: 300px; transition: opacity .5s; }
 .landing.ok { border-top-color: var(--cyan); } .landing.bad { border-top-color: var(--amber); }
 .landing.out { opacity: 0; }
+/* the landing report: a compact card under the top-right bar */
+.hud-corner { position: fixed; top: 64px; right: 14px; z-index: 9; }
+.hud-corner .landing { min-width: 0; width: 210px; padding: 9px 13px 11px; border-top-width: 3px; border-radius: 6px; font-size: .86rem; }
+.hud-corner .landing h3 { font-size: 1.2rem; margin: 0 0 6px; }
+.hud-corner .lgrid { gap: 3px 14px; }
+.hud-corner .lgrid span { font-size: .7rem; }
+.hud-corner .lgrid b { font-size: .98rem; }
+.hud-corner .landing p { margin: 6px 0 0; font-size: .8rem; }
 .landing h3, .crash h3 { margin: 0 0 10px; font-family: var(--cond); font-size: 1.9rem; }
 .lgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 22px; }
 .lgrid span { display: block; font-size: .78rem; color: var(--ink-3); }

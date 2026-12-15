@@ -30,6 +30,7 @@ import { Traffic } from './app/traffic.js';
 import { A320Systems } from './a320/systems.js';
 import { Cockpit } from './a320/cockpit.js';
 import { GlassPanel } from './app/glass.js';
+import { FlightDeck } from './app/flightDeck.js';
 import { Loader } from './app/loader.js';
 import { TitleScreen } from './app/title.js';
 import { catchUp } from './app/catchup.js';
@@ -66,7 +67,7 @@ let weather = new Weather(S.weather);
 const wxVis = new WeatherVisuals(viewer, weather);
 let mode = 'menu';
 let fuelNote = null, viewHints = 0;
-let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null, glass = null;
+let sim = null, vis = null, hud = null, mapPanel = null, atc = null, traffic = null, cockpit = null, glass = null, deck = null;
 let preview = null, lastSpawn = null;
 window.app = { Cesium, viewer, db, airports, get sim() { return sim; }, get atc() { return atc; }, get traffic() { return traffic; }, rig, S, doAction: a => doAction(a), start: () => startFlight(), terrainH: (a, b) => terrainH(a, b), get buildings() { return buildings; }, get vis() { return vis; }, applyMap: () => applyMapSettings(viewer, S.map), groundAt: (a, b) => groundAt(a, b) };
 
@@ -291,6 +292,8 @@ async function startFlight() {
   const msg = m => hud?.message(m);
   if (sim.advanced) cockpit = new Cockpit($('#cockpit'), sim, { audio, onMsg: msg });
   glass = new GlassPanel($('#cockpit'), sim, { db });
+  deck = new FlightDeck($('#cockpit'), sim, { db, glass });
+  rig.setDeck(deck.available);
   mapPanel = new MapPanel($('#panels'), { sim, db, airports, S, buildRoute: o => buildRoute(db, spec, o), onMsg: msg });
   if (f.traffic !== 'off') traffic = new Traffic(viewer, db, airports, { density: f.traffic, sim, terrainH, weather });
   if (f.atc) atc = new ATC($('#panels'), { sim, db, airports, traffic, weather, audio, voice: f.voice, apt, rwy, where, airline: liveryOf(spec)?.id, onMsg: msg });
@@ -338,6 +341,7 @@ function teardownFlight() {
   hud = null; $('#hud').innerHTML = '';
   cockpit?.destroy(); cockpit = null;
   glass?.destroy(); glass = null;
+  deck?.destroy(); deck = null;
   mapPanel?.destroy(); mapPanel = null;
   atc?.destroy(); atc = null;
   traffic?.destroy(); traffic = null;
@@ -371,6 +375,7 @@ function doAction(act) {
     case 'atc': atc ? atc.toggle() : msgOut('ATC is turned off in the menu (Mode)'); break;
     case 'panel': if (cockpit) cockpit.toggle(); else msgOut('The full cockpit is available for the A320 in Advanced mode'); break;
     case 'help': mapPanel?.showKeys(); break;
+    case 'glass': S.ui.glass = !S.ui.glass; saveSettings(S); msgOut(S.ui.glass ? 'Instrument panel overlay on (I hides it)' : 'Instrument panel overlay off'); break;
     default: sim.command(act);
   }
 }
@@ -400,9 +405,14 @@ scene.preUpdate.addEventListener(() => {
   vis?.update(st, sim.paused ? 0 : dt);
   const inside = rig.mode === 'cockpit';
   vis?.setShow(!inside);
-  glass?.setVisible(inside && !(cockpit && cockpit.visible) && S.ui.hud !== false);
+  // the flight deck round the eye; the flat instrument panel along the bottom is for aircraft without
+  // one, or on request (I)
+  const panels = !!(cockpit && cockpit.visible);
+  deck?.setVisible(inside && !panels);
+  glass?.setVisible(inside && !panels && S.ui.hud !== false && (!deck?.available || !!S.ui.glass));
   glass?.update(dt);
   rig.update(dt, { ...st, vel: fm.vel, heading: fm.heading, L: sim.spec.L, eye: sim.spec.eye }, (a, b) => visH(a, b) ?? terrainH(a, b), towerPos);
+  deck?.update(dt, rig.head, viewer.camera.frustum.fovy, wxVis.dayLight ?? 1);
   const sun = sunNow(fm.lat, fm.lon);
   airports.update(fm.lat, fm.lon, now, viewer.camera.positionWC, sun);
   const c = rig.carto || Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);

@@ -81,7 +81,9 @@ export function drawList(L, S, seed = 1) {
   const items = [];
   const R = rng(seed);
   const fill = (rings, col, tex = null, a = 1) => { const r = rings.map(flat); items.push({ k: 'fill', col, a, rings: r, tex, bb: bbOf(r) }); };
-  const line = (pts, w, col, dash = null, a = 1, cap = 'butt') => { if (pts.length < 2) return; const p = flat(pts); items.push({ k: 'line', col, a, w, pts: p, dash, cap, bb: bbOf([p], w / 2 + 0.1) }); };
+  // min: the narrowest the line is drawn, in tile pixels, so paint stays a readable line on the coarser
+  // levels used a little way off instead of breaking up into sub-pixel flecks
+  const line = (pts, w, col, dash = null, a = 1, cap = 'butt', min = 0) => { if (pts.length < 2) return; const p = flat(pts); items.push({ k: 'line', col, a, w, min, pts: p, dash, cap, bb: bbOf([p], w / 2 + 0.1) }); };
   const shade = (hex, v) => { const n = parseInt(hex.slice(1), 16), f = c => Math.max(0, Math.min(255, Math.round(c * v))); return `rgb(${f(n >> 16)},${f((n >> 8) & 255)},${f(n & 255)})`; };
 
   // pavement: the real outlines in the data's order (later areas lie on top), else the generated aprons
@@ -122,17 +124,17 @@ export function drawList(L, S, seed = 1) {
       for (const [off, w, on, gap] of st.s) paint.push([offsetLine(ln.pts, off), w, st.color === 'white' ? COL.white : COL.yellow, on ? [on, gap] : null]);
       if (st.border) black.push([ln.pts, Math.max(...st.s.map(([o, w]) => Math.abs(o) + w / 2)) * 2 + 0.35]);
     }
-    for (const [p, w] of black) line(p, w, COL.black, null, 0.85);
-    for (const [p, w, c, d] of paint) line(p, w, c, d, 0.93);
-  } else if (L.gn) for (const t of L.taxiways) line(t.pts, 0.5, COL.yellow, null, 0.93, 'round');
-  else for (const t of L.taxiways) line(t.pts, 0.5, COL.yellow, null, 0.93);
+    for (const [p, w] of black) line(p, w, COL.black, null, 0.8, 'butt', 2.6);
+    for (const [p, w, c, d] of paint) line(p, w, c, d, 0.95, 'butt', 1.4);
+  } else if (L.gn) for (const t of L.taxiways) line(t.pts, 0.5, COL.yellow, null, 0.95, 'round', 1.4);
+  else for (const t of L.taxiways) line(t.pts, 0.5, COL.yellow, null, 0.95, 'butt', 1.4);
 
   // hold-short lines (the real paint has its own)
   if (!S) for (const h of L.holds) {
     const n = h.dir, u = [n[1], -n[0]], w = (L.size === 0 ? 23 : 18) / 2 + 2;
     for (const [off, dash] of [[0, null], [1.2, null], [3.2, [1, 1]], [4.4, [1, 1]]]) {
       const c0 = [h.p[0] + n[0] * off, h.p[1] + n[1] * off];
-      line([[c0[0] - u[0] * w, c0[1] - u[1] * w], [c0[0] + u[0] * w, c0[1] + u[1] * w]], 0.35, COL.yellow, dash, 0.93);
+      line([[c0[0] - u[0] * w, c0[1] - u[1] * w], [c0[0] + u[0] * w, c0[1] + u[1] * w]], 0.35, COL.yellow, dash, 0.95, 'butt', 1.2);
     }
   }
   // stands: lead-in line to the nose stop bar, the stand box and a stand number plate
@@ -140,12 +142,12 @@ export function drawList(L, S, seed = 1) {
     const stop = s.stop || s.p, f = [Math.sin(s.hdg), Math.cos(s.hdg)], l = [-f[1], f[0]];
     const Q = (fw, lat) => [stop[0] + f[0] * fw + l[0] * lat, stop[1] + f[1] * fw + l[1] * lat];
     const depth = Math.max(8, Math.min(60, Math.hypot(s.lead[0] - stop[0], s.lead[1] - stop[1])));
-    if (!S) line(L.gn ? [Q(-depth, 0), stop] : [s.lead, Q(-depth * 0.55, 0), stop], 0.45, COL.yellow, null, 0.93);
-    line([Q(0, -3), Q(0, 3)], 0.9, COL.yellow, null, 0.93);
+    if (!S) line(L.gn ? [Q(-depth, 0), stop] : [s.lead, Q(-depth * 0.55, 0), stop], 0.45, COL.yellow, null, 0.95, 'butt', 1.4);
+    line([Q(0, -3), Q(0, 3)], 0.9, COL.yellow, null, 0.95, 'butt', 1.4);
     // the red safety line round the stand (where the aircraft and its wings sit)
     const half = (s.width || 36) / 2 + 1, back = Math.min(depth * 0.9, (s.len || 40) + 6);
-    if (L.size < 2) line([Q(4, -half), Q(-back, -half)], 0.25, COL.red, null, 0.8);
-    if (L.size < 2) line([Q(4, half), Q(-back, half)], 0.25, COL.red, null, 0.8);
+    if (L.size < 2) line([Q(4, -half), Q(-back, -half)], 0.25, COL.red, null, 0.8, 'butt', 1);
+    if (L.size < 2) line([Q(4, half), Q(-back, half)], 0.25, COL.red, null, 0.8, 'butt', 1);
   }
   const bb = bbOf(items.map(i => i.bb.slice()).flatMap(b => [[b[0], b[1], b[2], b[3]]]));
   const prim = L.prim || L.runways[0];
@@ -220,9 +222,10 @@ export class Painter {
         g.globalAlpha = it.a; g.fillStyle = it.col; g.fill(it.path, 'evenodd');
         if (it.tex === 'conc' && px > 1.2) this.slabs(g, it, b, px, A);
       } else {
+        const w = Math.max(it.w, (it.min || 0) / px);
         // thinner than a fifth of a pixel: invisible at this level
-        if (it.w * px < 0.2) continue;
-        g.globalAlpha = it.a; g.strokeStyle = it.col; g.lineWidth = it.w; g.lineCap = it.cap;
+        if (w * px < 0.2) continue;
+        g.globalAlpha = it.a; g.strokeStyle = it.col; g.lineWidth = w; g.lineCap = it.cap;
         g.setLineDash(it.dash || []);
         g.stroke(it.path);
       }
@@ -261,7 +264,7 @@ export class Painter {
     g.transform(c, s, -s, c, 0, 0); // now in slab coordinates
     for (let i = u0; i < u1; i++) for (let j = v0; j < v1; j++) {
       let h = (i * 73856093) ^ (j * 19349663) ^ A.seed; h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h = ((h ^ (h >>> 15)) >>> 0) / 4294967296;
-      g.globalAlpha = 0.018 + h * 0.06;
+      g.globalAlpha = 0.012 + h * 0.035;
       g.fillStyle = h > 0.55 ? '#ffffff' : '#000000';
       g.fillRect(i * S, j * S, S, S);
     }

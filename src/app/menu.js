@@ -185,7 +185,13 @@ export class Menu {
     list.onmouseleave = () => this.standMap?.highlight(null);
     if (filt) filt.oninput = draw;
     const label = () => { tog.textContent = this.standMap ? 'Hide the map' : 'Show on the map'; };
-    tog.onclick = () => { if (this.standMap) { this.standMapOff = true; this.closeStandMap(); } else { this.standMapOff = false; open(); } label(); };
+    // the two maps share the space: asking for the stand map puts the world map away (closing it
+    // redraws this list, which may already open the stand map)
+    tog.onclick = () => {
+      if (this.standMap) { this.standMapOff = true; this.closeStandMap(); }
+      else { this.standMapOff = false; this.world?.close(); if (!this.standMap) open(); }
+      label();
+    };
     const open = () => {
       this.closeStandMap();
       if (this.world) return;

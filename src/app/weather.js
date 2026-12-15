@@ -225,7 +225,8 @@ export class WeatherVisuals {
       if (this.flash > 0) { const f = this.flash; this.fogU.fogColor = new Cesium.Cartesian3(0.7 + f * 0.3, 0.72 + f * 0.3, 0.8 + f * 0.2); }
     }
     const storm = c.precip === 'storm';
-    this.layers.update(dt, c.clouds, { lat: camLat, lon: camLon, altM: camAltM }, { light: Math.min(1, 0.16 + 0.9 * day) * (storm ? 0.75 : 1), sunAz: this.sunAz ?? 2.4, windDir: c.windDir, windKt: c.windKt, storm });
+    this.dayLight = Math.min(1, 0.16 + 0.9 * day) * (storm ? 0.75 : 1); // also lights the flight deck
+    this.layers.update(dt, c.clouds, { lat: camLat, lon: camLon, altM: camAltM }, { light: this.dayLight, sunAz: this.sunAz ?? 2.4, windDir: c.windDir, windKt: c.windKt, storm });
   }
   updateClouds(lat, lon, groundM, day) {
     const c = this.w.cfg, S = this.cellSize;
