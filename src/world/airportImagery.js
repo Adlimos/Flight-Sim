@@ -13,10 +13,15 @@ const IN_FLIGHT = 16; // per airport; the nearest tiles are asked for first
 const N_WORKERS = 2;
 let workers = null, workerFailed = false, reqN = 0, rr = 0;
 const pending = new Map();
+// the worker's tiles are ImageBitmaps, which need flipping as they are made (see the worker); where
+// that is not supported (Cesium's own test) tiles are painted on canvases on the main thread instead
+let bitmapsOk = null;
+Cesium.Resource.supportsImageBitmapOptions().then(v => { bitmapsOk = v; }, () => { bitmapsOk = false; });
 // the painters: every one holds every airport's drawing list; tiles go round-robin
 function getWorkers() {
   if (workers || workerFailed) return workers;
   try {
+    if (!bitmapsOk) throw new Error('no ImageBitmap options');
     if (typeof OffscreenCanvas === 'undefined' || !('transferToImageBitmap' in OffscreenCanvas.prototype)) throw new Error('no OffscreenCanvas');
     const n = Math.max(1, Math.min(N_WORKERS, (navigator.hardwareConcurrency || 2) - 1));
     workers = Array.from({ length: n }, () => {
@@ -75,7 +80,7 @@ class AirportTiles {
     const B = this.list.bb;
     if (B[0] > box[2] || B[2] < box[0] || B[1] > box[3] || B[3] < box[1]) return Promise.resolve(EMPTY);
     // a handful at a time, so the nearest (asked for first) are not stuck behind far ones
-    if (this.inflight >= IN_FLIGHT) return undefined;
+    if (this.inflight >= IN_FLIGHT || bitmapsOk === null) return undefined;
     this.inflight++;
     const done = img => { this.inflight--; return img || EMPTY; };
     const ws = getWorkers();

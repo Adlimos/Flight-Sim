@@ -54,11 +54,12 @@ function runwayMarkings(rw, size) {
       const total = str.length * gw + (str.length - 1) * gw * 0.45;
       [...str].forEach((ch, i) => {
         const x0 = -total / 2 + i * gw * 1.45;
-        for (const [a0, a1, b0, b1] of glyph(ch, gw, gh, t)) R(x0 + a0, x0 + a1, d0 + b0, d0 + b1, end);
+        // lat is positive to the left of the runway direction: mirror, so the text reads left to right
+        for (const [a0, a1, b0, b1] of glyph(ch, gw, gh, t)) R(-(x0 + a1), -(x0 + a0), d0 + b0, d0 + b1, end);
       });
     };
-    drawStr(num, disp + 46);
-    if (side) drawStr(side, disp + 46 + gh + 6);
+    // the L / C / R letter nearer the threshold, the number beyond it
+    if (side) { drawStr(side, disp + 46); drawStr(num, disp + 46 + gh + 6); } else drawStr(num, disp + 46);
     const afterNum = disp + 46 + gh + (side ? gh + 6 : 0) + 10;
     if (instrument) {
       const aw = Math.min(10, W * 0.2);
@@ -80,7 +81,12 @@ function runwayMarkings(rw, size) {
 export function drawList(L, S, seed = 1) {
   const items = [];
   const R = rng(seed);
-  const fill = (rings, col, tex = null, a = 1) => { const r = rings.map(flat); items.push({ k: 'fill', col, a, rings: r, tex, bb: bbOf(r) }); };
+  const fill = (rings, col, tex = null, a = 1, rule = 'evenodd') => { const r = rings.map(flat); items.push({ k: 'fill', col, a, rings: r, tex, rule, bb: bbOf(r) }); };
+  // a pavement: the first ring is its outline, any others are holes. Filled by winding, outline one way
+  // round and holes the other, so where a curved outline crosses itself it stays paved (even-odd
+  // filling punched holes there, through to the satellite image)
+  const area = r => { let a = 0; for (let i = 0; i < r.length; i++) { const p = r[i], q = r[(i + 1) % r.length]; a += p[0] * q[1] - q[0] * p[1]; } return a / 2; };
+  const orient = rings => rings.map((r, i) => (area(r) > 0) === (i === 0) ? r : r.slice().reverse());
   // min: the narrowest the line is drawn, in tile pixels, so paint stays a readable line on the coarser
   // levels used a little way off instead of breaking up into sub-pixel flecks
   const line = (pts, w, col, dash = null, a = 1, cap = 'butt', min = 0) => { if (pts.length < 2) return; const p = flat(pts); items.push({ k: 'line', col, a, w, min, pts: p, dash, cap, bb: bbOf([p], w / 2 + 0.1) }); };
@@ -89,7 +95,7 @@ export function drawList(L, S, seed = 1) {
   // pavement: the real outlines in the data's order (later areas lie on top), else the generated aprons
   if (S) for (const pv of S.pavements) {
     const css = PAVEMENT[pv.surface]; if (!css) continue;
-    fill(pv.rings, shade(css, 1 + (R() - 0.5) * 0.07), pv.surface === 2 ? 'conc' : pv.surface === 1 ? 'asph' : null);
+    fill(orient(pv.rings), shade(css, 1 + (R() - 0.5) * 0.07), pv.surface === 2 ? 'conc' : pv.surface === 1 ? 'asph' : null, 1, 'nonzero');
   } else for (const a of L.aprons) {
     const c = a.rect, k = [[1, 1], [1, -1], [-1, -1], [-1, 1]].map(([s, t]) => [c.c[0] + c.u[0] * s * c.hl + c.n[0] * t * c.hw, c.c[1] + c.u[1] * s * c.hl + c.n[1] * t * c.hw]);
     fill([k], COL.apron, 'conc');
@@ -108,9 +114,9 @@ export function drawList(L, S, seed = 1) {
     // rubber from touchdowns: dark streaks along the runway, heaviest in the middle of the zone
     for (const [d0, d1] of [[90, 750], [rw.L - 750, rw.L - 90]]) {
       if (d1 - d0 < 100) continue;
-      for (let k = 0; k < 70; k++) {
-        const l = (R() + R() + R() - 1.5) * rw.w * 0.28, len = 60 + R() * 260, s = d0 + R() * (d1 - d0 - len);
-        line([P(s, l), P(s + len, l + (R() - 0.5) * 0.6)], 0.4 + R() * 1.6, '#101112', null, 0.05 + R() * 0.07, 'round');
+      for (let k = 0; k < 55; k++) {
+        const l = (R() + R() + R() - 1.5) * rw.w * 0.3, len = 60 + R() * 260, s = d0 + R() * (d1 - d0 - len);
+        line([P(s, l), P(s + len, l + (R() - 0.5) * 0.6)], 0.3 + R() * 1.2, '#141516', null, 0.03 + R() * 0.045, 'round');
       }
     }
     for (const [l0, l1, d0, d1] of runwayMarkings(rw, L.size)) fill([quad(d0, d1, l0, l1)], COL.white, null, 0.92);
@@ -219,7 +225,7 @@ export class Painter {
     for (const it of A.items) {
       if (!hit(it)) continue;
       if (it.k === 'fill') {
-        g.globalAlpha = it.a; g.fillStyle = it.col; g.fill(it.path, 'evenodd');
+        g.globalAlpha = it.a; g.fillStyle = it.col; g.fill(it.path, it.rule || 'evenodd');
         if (it.tex === 'conc' && px > 1.2) this.slabs(g, it, b, px, A);
       } else {
         const w = Math.max(it.w, (it.min || 0) / px);
@@ -260,7 +266,7 @@ export class Painter {
     const v0 = Math.floor(Math.min(...cs.map(q => q[1])) / S), v1 = Math.ceil(Math.max(...cs.map(q => q[1])) / S);
     if ((u1 - u0) * (v1 - v0) > 1600) return;
     g.save();
-    g.clip(it.path, 'evenodd');
+    g.clip(it.path, it.rule || 'evenodd');
     g.transform(c, s, -s, c, 0, 0); // now in slab coordinates
     for (let i = u0; i < u1; i++) for (let j = v0; j < v1; j++) {
       let h = (i * 73856093) ^ (j * 19349663) ^ A.seed; h = Math.imul(h ^ (h >>> 13), 0x5bd1e995); h = ((h ^ (h >>> 15)) >>> 0) / 4294967296;

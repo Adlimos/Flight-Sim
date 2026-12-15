@@ -170,13 +170,15 @@ export async function createViewer(container, settings) {
   await applyMapSettings(viewer, settings);
   return viewer;
 }
+// the lowest the scene may be drawn at: below about 0.75 of a pixel it looks smeared
+const resFloor = base => Math.min(base, Math.max(0.75, base * 0.6));
 const baseScale = q => q === 'low' ? 0.7 : Math.min(window.devicePixelRatio || 1, q === 'high' ? 2 : 1.25);
 
 // Dynamic resolution: when frames come too slowly for a few seconds the scene is drawn at a lower
 // resolution (most of the GPU's work scales with the pixel count), and back up while there is room.
 // The HUD and panels are page elements and stay sharp.
 function autoResolution(viewer) {
-  const A = viewer._autoRes = { base: viewer.resolutionScale, scale: viewer.resolutionScale, floor: 0.55, frames: 0, t0: performance.now(), good: 0, failedAt: 0 };
+  const A = viewer._autoRes = { base: viewer.resolutionScale, scale: viewer.resolutionScale, floor: resFloor(viewer.resolutionScale), frames: 0, t0: performance.now(), good: 0, failedAt: 0 };
   viewer.scene.postRender.addEventListener(() => {
     A.frames++;
     const now = performance.now(), dt = now - A.t0;
@@ -185,13 +187,15 @@ function autoResolution(viewer) {
     A.frames = 0; A.t0 = now;
     // a hidden tab, or a frame held up by loading: not a measurement
     if (document.hidden || dt > 6000) return;
-    if (fps < 38 && A.scale > A.floor + 0.01) {
+    // only a real struggle costs sharpness (a blurry picture is worse than 35 frames a second), and
+    // the frame cap is 60, so a steady 48 already means there is room to go back up
+    if (fps < 30 && A.scale > A.floor + 0.01) {
       A.failed = A.scale; A.failedAt = now;
-      A.scale = Math.max(A.floor, A.scale * (fps < 24 ? 0.8 : 0.9));
+      A.scale = Math.max(A.floor, A.scale * (fps < 20 ? 0.85 : 0.92));
       A.good = 0;
-    } else if (fps > 56 && A.scale < A.base - 0.01) {
-      // up again only after a while at a steady frame rate, and not straight back to where it struggled
-      if (++A.good >= 4 && !(A.failed && A.scale * 1.08 >= A.failed && now - A.failedAt < 60000)) { A.scale = Math.min(A.base, A.scale * 1.08); A.good = 0; }
+    } else if (fps > 48 && A.scale < A.base - 0.01) {
+      // up again after a few seconds at a steady frame rate, and not straight back to where it struggled
+      if (++A.good >= 2 && !(A.failed && A.scale * 1.1 >= A.failed && now - A.failedAt < 30000)) { A.scale = Math.min(A.base, A.scale * 1.1); A.good = 0; }
     } else A.good = 0;
     if (Math.abs(viewer.resolutionScale - A.scale) > 0.005) viewer.resolutionScale = A.scale;
   });
@@ -200,7 +204,7 @@ function autoResolution(viewer) {
 export async function applyMapSettings(viewer, settings) {
   const scene = viewer.scene, globe = scene.globe;
   const layers = viewer.imageryLayers;
-  if (viewer._autoRes) { const b = baseScale(settings.quality); if (b !== viewer._autoRes.base) { viewer._autoRes.base = viewer._autoRes.scale = viewer.resolutionScale = b; viewer._autoRes.failed = 0; } }
+  if (viewer._autoRes) { const b = baseScale(settings.quality); if (b !== viewer._autoRes.base) { viewer._autoRes.base = viewer._autoRes.scale = viewer.resolutionScale = b; viewer._autoRes.floor = resFloor(b); viewer._autoRes.failed = 0; } }
   // the base imagery goes; the airports' painted ground layers stay (and stay on top)
   for (let i = layers.length - 1; i >= 0; i--) { const l = layers.get(i); if (!l._airport) layers.remove(l, true); }
   if (viewer._google) { scene.primitives.remove(viewer._google); viewer._google = null; }
