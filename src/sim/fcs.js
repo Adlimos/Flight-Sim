@@ -13,6 +13,7 @@ export class FCS {
     this.lawBlend = 0;   // 0 = ground/direct, 1 = flight law
     this.assist = false; // simple-mode auto-trim for conventional aircraft
     this.flareTheta = null;
+    this.thHold = null;
     this.status = '';
   }
 
@@ -92,6 +93,42 @@ export class FCS {
     return qcmd;
   }
 
+  // Simple mode on conventional aircraft: with the stick let go the aircraft keeps the attitude it
+  // was left in (the way the Airbus law and most desk sims behave), rather than the nose sinking back
+  // to wherever the trim was. Aerobatic types keep their raw controls.
+  holds(air) {
+    const f = this.fm, d = this.def;
+    return this.assist && air && d.category !== 'Aerobatic' && this.lawBlend > 0.5 && f.ias > d.speeds.vs * KT * 0.8;
+  }
+  pitchHold(dt) {
+    const f = this.fm, d = this.def, V = Math.max(f.tas, 30);
+    // the attitude the nose settles at after the input stops (it is still moving as the key comes up)
+    if (this.thHold === null || this.thHold === undefined) { this.thHold = f.pitch + clamp(f.w[1], -0.15, 0.15) * 0.4; this.Ip = 0; }
+    this.thHold = clamp(this.thHold, -25 * DEG, 25 * DEG);
+    // in a turn the nose has to keep coming round to stay at the same attitude
+    const phi = clamp(f.roll, -60 * DEG, 60 * DEG);
+    const qTurn = G0 / V * Math.tan(phi) * Math.sin(phi) * Math.cos(f.pitch);
+    let qcmd = clamp(0.9 * (this.thHold - f.pitch), -4 * DEG, 4 * DEG) * Math.cos(phi) + qTurn;
+    // the hold gives way rather than hold the nose up into a stall: the angle of attack is capped
+    // at once, and the attitude it settles at is lowered while the speed keeps bleeding away
+    const aLim = (d.aero.alphaStall - 4.5) * DEG;
+    if (f.alpha > aLim) {
+      qcmd = Math.min(qcmd, -(f.alpha - aLim) * 1.5);
+      this.thHold = Math.min(this.thHold, f.pitch);
+      if (Math.abs(f.w[1]) < 2 * DEG) this.thHold -= (f.alpha - aLim) * dt;
+    }
+    return this.pitchRate(qcmd, dt, true);
+  }
+  bankHoldCmd(dt) {
+    const f = this.fm;
+    if (!this.rollHeld) { this.bankHold = f.roll + clamp(f.w[0], -0.3, 0.3) * 0.3; this.rollHeld = true; this.Ir = 0; }
+    // nearly level rolls the wings level; steep banks ease back to 35°
+    if (Math.abs(this.bankHold) < 3 * DEG) this.bankHold = 0;
+    if (Math.abs(this.bankHold) > 35 * DEG) this.bankHold = Math.sign(this.bankHold) * Math.max(35 * DEG, Math.abs(this.bankHold) - 10 * DEG * dt);
+    const maxP = (this.def.L > 30 ? 5 : 10) * DEG;
+    return this.rollRate(clamp(1.2 * wrapPi(this.bankHold - f.roll), -maxP, maxP), dt);
+  }
+
   update(dt, inp, ap) {
     const f = this.fm, d = this.def;
     let up, ur, uy;
@@ -124,13 +161,8 @@ export class FCS {
       if (!air) { this.Ip = 0; }
     } else {
       up = inp.pitch * this.feel();
-      if (this.assist && air && Math.abs(inp.pitch) < 0.05 && f.ias > d.speeds.vs * KT * 0.9) {
-        // auto-trim: drive the load factor towards the value that holds the flight path
-        const want = Math.cos(f.pitch) / Math.cos(clamp(f.roll, -0.6, 0.6)) - f.nz;
-        const ae = d.aero;
-        const gain = f.qbar * d.S * ae.CLa * (ae.Cmtrim / Math.abs(ae.Cma)) / (f.mass * G0);
-        f.trim = clamp(f.trim + (0.6 * want - 0.8 * f.w[1] * V / G0 * 0.2) / Math.max(gain, 0.05) * dt, -1, 1);
-      }
+      if (this.holds(air) && Math.abs(inp.pitch) < 0.05 && Math.abs(f.roll) < 70 * DEG && Math.abs(f.pitch) < 60 * DEG) up = this.pitchHold(dt);
+      else this.thHold = null;
     }
 
     // ------------------------------------------------- roll
@@ -156,6 +188,8 @@ export class FCS {
         if (f.roll < -lim + 5 * DEG) pcmd = Math.max(pcmd, (-lim - f.roll) * 1.5);
       }
       ur = this.rollRate(pcmd, dt);
+    } else if (this.holds(air) && Math.abs(inp.roll) < 0.04 && Math.abs(f.pitch) < 60 * DEG) {
+      ur = this.bankHoldCmd(dt);
     } else {
       ur = inp.roll * (this.law === 'direct' ? this.feel() : 1); this.Ir = 0; this.rollHeld = false;
     }

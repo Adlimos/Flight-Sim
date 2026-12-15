@@ -5,6 +5,7 @@ import '@fontsource/barlow-condensed/600.css';
 import '@fontsource/barlow-condensed/700.css';
 import './styles.css';
 import * as Cesium from 'cesium';
+import { initRunwayFlat, flatHeightAsync, prefetchRunways } from './world/runwayFlat.js';
 import { createViewer, applyMapSettings, makeHeightSampler, terrariumHeightAsync, providerHeightAsync } from './world/globe.js';
 import { AircraftVisual } from './world/aircraftVisual.js';
 import { AirportDB } from './world/airportDB.js';
@@ -59,6 +60,7 @@ const scene = viewer.scene, globe = scene.globe;
 }
 loader.step(1, 'Loading 9,500 airports');
 const [db] = await Promise.all([new AirportDB().load(), worldBaseReady]);
+initRunwayFlat(db, terrariumHeightAsync);
 const airports = new AirportRenderer(viewer, db, { heightAt: (lat, lon) => heightSampler(lat, lon) });
 const input = new Input();
 const audio = new Audio();
@@ -115,7 +117,7 @@ function groundAt(lat, lon) {
   return lastGround;
 }
 async function sampleHeight(lat, lon) {
-  if (viewer._terrainKind === 'terrarium') return terrariumHeightAsync(lat, lon);
+  if (viewer._terrainKind === 'terrarium') return flatHeightAsync(lat, lon, await terrariumHeightAsync(lat, lon));
   if (viewer._terrainKind === 'none') return 0;
   return providerHeightAsync(viewer.terrainProvider, lat, lon);
 }
@@ -213,6 +215,7 @@ function updatePreview(now) {
   viewer.camera.lookAtTransform(Cesium.Matrix4.IDENTITY);
   const sun = sunNow(spot.lat, spot.lon);
   airports.update(spot.lat, spot.lon, now, viewer.camera.positionWC, sun);
+  prefetchRunways(spot.lat, spot.lon);
   const c = Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);
   wxVis.update(1 / 60, c.latitude, c.longitude, c.height, gh, sun, false);
 }
@@ -415,6 +418,7 @@ scene.preUpdate.addEventListener(() => {
   deck?.update(dt, rig.head, viewer.camera.frustum.fovy, wxVis.dayLight ?? 1);
   const sun = sunNow(fm.lat, fm.lon);
   airports.update(fm.lat, fm.lon, now, viewer.camera.positionWC, sun);
+  prefetchRunways(fm.lat, fm.lon);
   const c = rig.carto || Cesium.Cartographic.fromCartesian(viewer.camera.positionWC);
   wxVis.update(sim.paused ? 0 : dt, c.latitude, c.longitude, c.height - sim.geoid, fm.groundH, sun, inside);
   buildings.update(dt, c.latitude, c.longitude, c.height - sim.geoid - (fm.groundH || 0));

@@ -285,10 +285,19 @@ export class Audio {
     g.gain.setValueAtTime(v, C.currentTime); g.gain.exponentialRampToValueAtTime(0.001, C.currentTime + dur);
     o.connect(g); g.connect(this.ui); o.start(); o.stop(C.currentTime + dur + 0.05);
   }
+  // spoken calls (V1, rotate, and any recording not loaded yet). They go ahead of ATC: queued behind a
+  // radio call, "V1" came seconds late or not at all
   say(text, rate = 1.15) {
     if (!this.callouts || !window.speechSynthesis) return;
-    const u = new SpeechSynthesisUtterance(text); u.rate = rate; u.pitch = 0.8; u.volume = 0.8;
-    speechSynthesis.speak(u);
+    const S = speechSynthesis;
+    if (S.speaking || S.pending) S.cancel();
+    if (S.paused) S.resume();
+    const u = new SpeechSynthesisUtterance(text); u.rate = rate; u.pitch = 0.8; u.volume = 1; u.lang = 'en-US';
+    const vs = S.getVoices?.().filter(v => /^en/i.test(v.lang)) || [];
+    if (vs.length) u.voice = vs.find(v => /^en-US/i.test(v.lang) && v.localService) || vs.find(v => /^en-US/i.test(v.lang)) || vs[0];
+    // Chrome may drop an utterance nothing refers to before it is spoken
+    this.utter = u; u.onend = u.onerror = () => { if (this.utter === u) this.utter = null; };
+    S.speak(u);
   }
   // GPWS / FWC voice: the recording, or speech synthesis until it has loaded
   callout(name, text) {

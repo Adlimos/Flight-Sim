@@ -1,6 +1,7 @@
 // Cesium viewer, imagery and terrain sources.
 import * as Cesium from 'cesium';
 import 'cesium/Build/Cesium/Widgets/widgets.css';
+import { flatHeight, flattenTile, takeRefreshable } from './runwayFlat.js';
 
 // --- free global terrain: Mapzen/AWS "Terrarium" elevation tiles (public dataset, no key)
 const MAXZ = 14;
@@ -43,16 +44,21 @@ export function terrariumHeight(lat, lon) {
   const x1 = Math.min(255, x0 + 1), y1 = Math.min(255, y0 + 1), ax = Math.max(0, Math.min(1, px - x0)), ay = Math.max(0, Math.min(1, py - y0));
   return (h[y0 * 256 + x0] * (1 - ax) + h[y0 * 256 + x1] * ax) * (1 - ay) + (h[y1 * 256 + x0] * (1 - ax) + h[y1 * 256 + x1] * ax) * ay;
 }
+// the same, waiting for the tile's download (undefined if it fails)
 export async function terrariumHeightAsync(lat, lon) {
-  for (let i = 0; i < 60; i++) { const h = terrariumHeight(lat, lon); if (h !== undefined) return h; await new Promise(r => setTimeout(r, 100)); }
-  return undefined;
+  const h = terrariumHeight(lat, lon);
+  if (h !== undefined) return h;
+  const n = 1 << HZ;
+  const tx = Math.floor((lon / Math.PI + 1) / 2 * n), ty = Math.floor((1 - Math.log(Math.tan(lat) + 1 / Math.cos(lat)) / Math.PI) / 2 * n);
+  try { await getTile(HZ, tx, ty); } catch { return undefined; }
+  return terrariumHeight(lat, lon);
 }
 // physics height source for the current terrain setting
 export function makeHeightSampler(viewer) {
   return (lat, lon) => {
     const k = viewer._terrainKind;
     if (k === 'none') return 0;
-    if (k === 'terrarium') return terrariumHeight(lat, lon);
+    if (k === 'terrarium') return flatHeight(lat, lon, terrariumHeight(lat, lon));
     return providerHeight(viewer.terrainProvider, lat, lon);
   };
 }
@@ -113,7 +119,7 @@ function terrariumProvider() {
           const ax = fx - x0, ay = fy - y0;
           out[j * W + i] = (src[y0 * 256 + x0] * (1 - ax) + src[y0 * 256 + x1] * ax) * (1 - ay) + (src[y1 * 256 + x0] * (1 - ax) + src[y1 * 256 + x1] * ax) * ay;
         }
-        return out;
+        return await flattenTile(out, W, x, y, level);
       } catch (e) { return undefined; }
     },
   });
@@ -167,6 +173,17 @@ export async function createViewer(container, settings) {
   viewer.targetFrameRate = 60;
   viewer.resolutionScale = baseScale(settings.quality);
   autoResolution(viewer);
+  // terrain tiles drawn before the runways in them were flattened are loaded again (from cached
+  // elevation, so quickly): the area shows its parent tile for a moment meanwhile
+  let refreshN = 0;
+  scene.postRender.addEventListener(() => {
+    if (++refreshN % 20) return;
+    const keys = takeRefreshable();
+    if (!keys.length) return;
+    const want = new Set(keys), hit = [];
+    globe._surface.forEachLoadedTile(t => { if (want.has(t.level + '/' + t.x + '/' + t.y)) hit.push(t); });
+    for (const t of hit) t.freeResources();
+  });
   await applyMapSettings(viewer, settings);
   return viewer;
 }
